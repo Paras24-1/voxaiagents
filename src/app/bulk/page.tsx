@@ -8,11 +8,12 @@ import {
   Upload, Send, Filter, Clock, BarChart2,
   CheckCircle, XCircle, AlertCircle, RefreshCw,
   Download, Pause, MessageSquare, TrendingUp, X, Plus, Eye,
-  Trash2, FileText, BookOpen
+  Trash2, FileText, BookOpen, Users
 } from 'lucide-react'
 import Sidebar from '@/components/Sidebar'
 import { supabase, fetchWithAuth } from '@/lib/supabaseClient'
 import { useOrg } from '@/contexts/OrgContext'
+import CrmLeadsPhonebookModal from '@/components/bulk/CrmLeadsPhonebookModal'
 
 interface Contact {
   phone: string
@@ -1422,6 +1423,9 @@ function PhonebooksTab() {
   // CSV upload state inside phonebook details
   const fileRef = useRef<HTMLInputElement>(null)
 
+  // CRM Leads picker modal state ('create' = new phonebook + CRM leads, 'add' = add CRM leads to activePb)
+  const [crmModalMode, setCrmModalMode] = useState<'create' | 'add' | null>(null)
+
   const fetchPhonebooks = useCallback(async () => {
     setLoading(true)
     try {
@@ -1692,10 +1696,20 @@ function PhonebooksTab() {
             type="submit"
             disabled={!pbName.trim()}
             className="px-3 py-2 bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-white text-xs font-bold rounded-xl shadow-sm transition-colors flex items-center justify-center cursor-pointer"
+            title="Create empty phonebook"
           >
             <Plus className="w-3.5 h-3.5" />
           </button>
         </form>
+
+        <button
+          type="button"
+          onClick={() => setCrmModalMode('create')}
+          className="w-full py-2 px-3 rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+        >
+          <Users className="w-3.5 h-3.5" />
+          Create with CRM Leads
+        </button>
 
         <div className="space-y-2 max-h-[50vh] overflow-y-auto pr-1">
           {phonebooks.map((pb) => {
@@ -1750,7 +1764,13 @@ function PhonebooksTab() {
                 <h3 className="text-sm font-extrabold text-gray-900 dark:text-white tracking-tight">{activePb.name}</h3>
                 <p className="text-[9px] text-gray-400 font-bold uppercase tracking-wider mt-0.5">{contacts.length} total contacts</p>
               </div>
-              <div className="flex gap-2">
+              <div className="flex gap-2 flex-wrap">
+                <button
+                  onClick={() => setCrmModalMode('add')}
+                  className="px-3 py-1.5 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70 text-xs font-bold rounded-xl shadow-sm transition-colors flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Users className="w-3.5 h-3.5" /> Add from CRM
+                </button>
                 <button
                   onClick={() => setShowAddContact(!showAddContact)}
                   className="px-3 py-1.5 bg-gray-100 dark:bg-gray-800 hover:bg-gray-250 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300 text-xs font-bold rounded-xl shadow-sm transition-colors flex items-center gap-1.5 cursor-pointer"
@@ -1878,6 +1898,24 @@ function PhonebooksTab() {
           </div>
         )}
       </div>
+
+      <CrmLeadsPhonebookModal
+        isOpen={crmModalMode !== null}
+        onClose={() => setCrmModalMode(null)}
+        mode={crmModalMode || 'create'}
+        initialPhonebookName={crmModalMode === 'create' ? pbName : ''}
+        targetPhonebook={crmModalMode === 'add' && activePb ? { id: activePb.id, name: activePb.name } : null}
+        isOsmoRo={isOsmoRo}
+        onSuccess={(pbId) => {
+          if (crmModalMode === 'create') {
+            setPbName('')
+          }
+          fetchPhonebooks()
+          if (pbId) {
+            handleSelectPb(pbId)
+          }
+        }}
+      />
     </div>
   )
 }
