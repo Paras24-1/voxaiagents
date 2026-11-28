@@ -11,10 +11,14 @@ export async function PATCH(
 
     const { id } = params
     const body = await req.json()
-    const { name, price, description, image_url } = body
+    const { name, model_name, price, description, image_url } = body
 
     const updates: Record<string, any> = {}
-    if (name !== undefined) updates.name = name
+    if (name !== undefined) {
+      updates.name = name
+      if (model_name === undefined) updates.model_name = name
+    }
+    if (model_name !== undefined) updates.model_name = model_name
     if (price !== undefined) updates.price = price !== null ? parseFloat(String(price)) : null
     if (description !== undefined) updates.description = description || null
     if (image_url !== undefined) updates.image_url = image_url || null

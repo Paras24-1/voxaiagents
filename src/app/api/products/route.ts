@@ -27,7 +27,7 @@ export async function POST(req: NextRequest) {
     if (!orgId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
     const body = await req.json()
-    const { name, price, description, image_url } = body
+    const { name, model_name, price, description, image_url } = body
 
     if (!name) {
       return NextResponse.json({ error: 'Product name is required' }, { status: 400 })
@@ -38,6 +38,7 @@ export async function POST(req: NextRequest) {
       .insert({
         org_id: orgId,
         name,
+        model_name: model_name || name,
         price: price !== undefined && price !== null ? parseFloat(String(price)) : null,
         description: description || null,
         image_url: image_url || null
