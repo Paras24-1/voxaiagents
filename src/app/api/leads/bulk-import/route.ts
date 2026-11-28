@@ -101,8 +101,15 @@ export async function POST(req: NextRequest) {
       })
     }
 
+    // Deduplicate by phone within batch (last row wins) to prevent duplicate inserts
+    const dedupedMap = new Map<string, { rawIndex: number; phone: string; item: BulkLeadItem }>()
+    for (const entry of sanitizedLeads) {
+      dedupedMap.set(entry.phone, entry)
+    }
+    const uniqueSanitizedLeads = Array.from(dedupedMap.values())
+
     // Extract all batch phone numbers
-    const batchPhones = Array.from(new Set(sanitizedLeads.map(s => s.phone)))
+    const batchPhones = Array.from(new Set(uniqueSanitizedLeads.map(s => s.phone)))
 
     // 2. Fetch existing conversations for these phone numbers to link conversation_id
     const { data: existingConvs } = await supabaseAdmin
@@ -188,7 +195,7 @@ export async function POST(req: NextRequest) {
     // 4. Check existing leads to count inserted vs updated correctly
     const { data: existingLeads } = await supabaseAdmin
       .from('leads')
-      .select('id, phone_number, metadata')
+      .select('id, phone_number, metadata, created_at, name')
       .eq('org_id', orgId)
       .in('phone_number', batchPhones)
 
@@ -197,8 +204,11 @@ export async function POST(req: NextRequest) {
       existingLeads.forEach(l => existingLeadMap.set(l.phone_number, l))
     }
 
-    // 5. Prepare batch payload for leads table
-    const leadsUpsertPayload = sanitizedLeads.map(({ phone, item }) => {
+    // 5. Prepare batch payloads for leads table (split insert vs update by PK id)
+    const leadsToInsert: any[] = []
+    const leadsToUpdate: any[] = []
+
+    uniqueSanitizedLeads.forEach(({ phone, item }) => {
       const existingLead = existingLeadMap.get(phone)
       const isNew = !existingLead
 
@@ -246,7 +256,7 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      return {
+      const rowPayload = {
         org_id: orgId,
         phone_number: phone,
         name,
@@ -259,16 +269,34 @@ export async function POST(req: NextRequest) {
         metadata: mergedMeta,
         created_at: existingLead?.created_at || new Date().toISOString()
       }
+
+      if (isNew) {
+        leadsToInsert.push(rowPayload)
+      } else {
+        leadsToUpdate.push({ id: existingLead.id, ...rowPayload })
+      }
     })
 
-    // Upsert into leads table
-    const { error: upsertErr } = await supabaseAdmin
-      .from('leads')
-      .upsert(leadsUpsertPayload, { onConflict: 'org_id,phone_number' })
+    if (leadsToInsert.length > 0) {
+      const { error: insertErr } = await supabaseAdmin
+        .from('leads')
+        .insert(leadsToInsert)
 
-    if (upsertErr) {
-      console.error('[POST /api/leads/bulk-import] Upsert Error:', upsertErr)
-      throw upsertErr
+      if (insertErr) {
+        console.error('[POST /api/leads/bulk-import] Insert Error:', insertErr)
+        throw insertErr
+      }
+    }
+
+    if (leadsToUpdate.length > 0) {
+      const { error: updateErr } = await supabaseAdmin
+        .from('leads')
+        .upsert(leadsToUpdate, { onConflict: 'id' })
+
+      if (updateErr) {
+        console.error('[POST /api/leads/bulk-import] Update Error:', updateErr)
+        throw updateErr
+      }
     }
 
     // Invalidate server cache so stats and pill counts update immediately
