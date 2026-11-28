@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import crypto from 'crypto'
 
 function getSupabaseAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || ''
@@ -84,7 +85,7 @@ export async function POST(request: Request) {
 
     const supabase = getSupabaseAdmin()
     let eventSlug = slug || title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || 'call'
-    const targetId = id || 'evt_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7)
+    const targetId = id || crypto.randomUUID()
 
     if (!id) {
       const { data: existingSlug } = await supabase
