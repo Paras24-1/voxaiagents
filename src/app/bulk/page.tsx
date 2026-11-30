@@ -1690,7 +1690,7 @@ function PhonebooksTab() {
             placeholder="New phonebook name..."
             value={pbName}
             onChange={(e) => setPbName(e.target.value)}
-            className="flex-1 px-3 py-2 text-xs rounded-xl bg-gray-150 dark:bg-gray-800 text-gray-800 dark:text-gray-250 focus:outline-none border border-transparent focus:border-gray-250 focus:ring-1 focus:ring-emerald-500 focus:ring-opacity-50"
+            className="flex-1 px-3 py-2 text-xs rounded-xl bg-gray-100 dark:bg-gray-900 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none border border-gray-200 dark:border-gray-700 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500"
           />
           <button
             type="submit"
@@ -1721,7 +1721,7 @@ function PhonebooksTab() {
                 className={`p-3 rounded-xl border transition-all duration-200 flex items-center justify-between cursor-pointer ${
                   selectedPbId === pb.id
                     ? 'border-emerald-500 bg-emerald-50/20 dark:bg-emerald-950/10'
-                    : 'border-gray-100 dark:border-gray-850 hover:bg-gray-50 dark:hover:bg-gray-900'
+                    : 'border-gray-100 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-900'
                 }`}
               >
                 <div className="min-w-0 flex-1 pr-2">
@@ -1756,7 +1756,7 @@ function PhonebooksTab() {
       </div>
 
       {/* Right panel: phonebook contacts details */}
-      <div className="md:col-span-2 bg-white dark:bg-gray-955 rounded-2xl border border-gray-200 dark:border-gray-800 p-5 flex flex-col min-h-[50vh]">
+      <div className="md:col-span-2 bg-white dark:bg-gray-950 rounded-2xl border border-gray-200 dark:border-gray-800 p-5 flex flex-col min-h-[50vh]">
         {activePb ? (
           <div className="space-y-4 flex-1 flex flex-col">
             <div className="flex items-center justify-between flex-wrap gap-2">
@@ -1773,7 +1773,7 @@ function PhonebooksTab() {
                 </button>
                 <button
                   onClick={() => setShowAddContact(!showAddContact)}
-                  className="px-3 py-1.5 bg-gray-100 dark:bg-gray-800 hover:bg-gray-250 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300 text-xs font-bold rounded-xl shadow-sm transition-colors flex items-center gap-1.5 cursor-pointer"
+                  className="px-3 py-1.5 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300 text-xs font-bold rounded-xl shadow-sm transition-colors flex items-center gap-1.5 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" /> Add Contact
                 </button>
@@ -1794,7 +1794,7 @@ function PhonebooksTab() {
             </div>
 
             {showAddContact && (
-              <form onSubmit={handleAddContact} className="p-4 bg-gray-50 dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-850 space-y-3">
+              <form onSubmit={handleAddContact} className="p-4 bg-gray-50 dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[9px] font-bold text-gray-400 uppercase tracking-wider mb-1">Phone Number *</label>
@@ -1832,7 +1832,7 @@ function PhonebooksTab() {
                   <button
                     type="button"
                     onClick={() => setShowAddContact(false)}
-                    className="px-3 py-1.5 border border-gray-250 dark:border-gray-800 text-gray-500 text-xs font-bold rounded-xl transition-colors hover:bg-gray-100 dark:hover:bg-gray-800 cursor-pointer"
+                    className="px-3 py-1.5 border border-gray-200 dark:border-gray-800 text-gray-500 text-xs font-bold rounded-xl transition-colors hover:bg-gray-100 dark:hover:bg-gray-800 cursor-pointer"
                   >
                     Cancel
                   </button>
@@ -1847,9 +1847,9 @@ function PhonebooksTab() {
               </form>
             )}
 
-            <div className="flex-1 rounded-xl border border-gray-150 dark:border-gray-850 overflow-hidden max-h-[60vh] overflow-y-auto">
+            <div className="flex-1 rounded-xl border border-gray-200 dark:border-gray-800 overflow-hidden max-h-[60vh] overflow-y-auto">
               <table className="w-full text-xs text-left border-collapse">
-                <thead className="bg-gray-50 dark:bg-gray-900 border-b border-gray-155 dark:border-gray-850">
+                <thead className="bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800">
                   <tr>
                     <th className="px-4 py-3 text-gray-500 font-bold uppercase tracking-wider text-[10px]">Name</th>
                     <th className="px-4 py-3 text-gray-500 font-bold uppercase tracking-wider text-[10px]">Phone</th>
@@ -1857,7 +1857,7 @@ function PhonebooksTab() {
                     <th className="px-4 py-3 text-gray-500 text-right font-bold uppercase tracking-wider text-[10px]">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-gray-100 dark:divide-gray-850">
+                <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
                   {contacts.map((contact) => (
                     <tr key={contact.id} className="hover:bg-gray-50/50 dark:hover:bg-gray-900/30">
                       <td className="px-4 py-3 font-bold text-gray-900 dark:text-white">{contact.name || '--'}</td>
@@ -1866,7 +1866,7 @@ function PhonebooksTab() {
                         {contact.variables && Object.keys(contact.variables).length > 0 ? (
                           <div className="flex flex-wrap gap-1.5">
                             {Object.entries(contact.variables).map(([k, v]) => (
-                              <span key={k} className="px-2 py-0.5 rounded-full bg-gray-100 dark:bg-gray-800 text-gray-605 dark:text-gray-400 border border-gray-150 dark:border-gray-700/50 font-bold text-[9px]">{k}: {String(v)}</span>
+                              <span key={k} className="px-2 py-0.5 rounded-full bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-400 border border-gray-200 dark:border-gray-700/50 font-bold text-[9px]">{k}: {String(v)}</span>
                             ))}
                           </div>
                         ) : '--'}
