@@ -1,13 +1,14 @@
 'use client'
 
 import { useState, useRef, useEffect, useCallback, Fragment } from 'react'
+import Link from 'next/link'
 import { Conversation, Message } from '@/types'
 import { useMessages, useSendMessage } from '@/hooks'
 import { supabase, fetchWithAuth } from '@/lib/supabaseClient'
 import { useOrg } from '@/contexts/OrgContext'
 import { useLeadStages } from '@/hooks/useLeadStages'
 import { formatDistanceToNow } from 'date-fns'
-import { Send, Bot, User, Loader2, Paperclip, X, Tag, MessageSquare, Check, CheckCheck, Mic, Square, FileText, MapPin, Video, Image as ImageIcon, Headphones, User as UserIcon, Sparkles, ChevronUp, MessageCircle, Trash2, Clock, AlertCircle, Share2, Pencil, ArrowLeft, Info } from 'lucide-react'
+import { Send, Bot, User, Loader2, Paperclip, X, Tag, MessageSquare, Check, CheckCheck, Mic, Square, FileText, MapPin, Video, Image as ImageIcon, Headphones, User as UserIcon, Sparkles, ChevronUp, MessageCircle, Trash2, Clock, AlertCircle, Share2, Pencil, ArrowLeft, Info, ExternalLink } from 'lucide-react'
 import TemplatePickerModal from '@/components/chat/TemplatePickerModal'
 import LocationPickerModal from '@/components/chat/LocationPickerModal'
 import { CannedReplyItem } from '@/components/chat/CannedRepliesModal'
@@ -798,6 +799,16 @@ export default function ChatWindow({ conversation, onAIToggle, onBack, onViewLea
       </div>
 
       <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+          {conversation.phone_number && (
+            <Link
+              href={`/leads?search=${encodeURIComponent(conversation.phone_number)}&open=1`}
+              className="flex items-center gap-1 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl text-[10px] sm:text-xs font-bold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-all shadow-2xs shrink-0"
+              title="Open this lead in CRM Portal"
+            >
+              <ExternalLink className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+              <span className="hidden sm:inline">CRM</span>
+            </Link>
+          )}
           {/* Stage Selector */}
           <div className={`flex items-center gap-1 px-1.5 py-1 sm:px-2.5 sm:py-1.5 rounded-xl transition-all shadow-2xs select-none ${currentStageColorClass}`}>
             <Tag className="w-3 h-3 sm:w-3.5 sm:h-3.5 opacity-80" />

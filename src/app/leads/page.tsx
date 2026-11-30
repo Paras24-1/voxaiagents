@@ -302,6 +302,36 @@ function LeadsContent() {
   const [bulkAssignEmployeeId, setBulkAssignEmployeeId] = useState('')
   const [bulkAssigning, setBulkAssigning] = useState(false)
   const [isExporting, setIsExporting] = useState(false)
+  const pendingAutoOpenPhoneRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const q = params.get('search')?.trim()
+    const shouldOpen = params.get('open') === '1'
+    if (q) {
+      setSearch(q)
+      setLeadTypeFilterState('all')
+      if (shouldOpen) {
+        pendingAutoOpenPhoneRef.current = q
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    const target = pendingAutoOpenPhoneRef.current
+    if (!target || loading || leads.length === 0) return
+    const targetDigits = target.replace(/\D/g, '').slice(-10)
+    const match =
+      leads.find((l) => {
+        const pDigits = String(l.phone_number || '').replace(/\D/g, '').slice(-10)
+        return targetDigits.length >= 10 ? pDigits === targetDigits : String(l.phone_number || '').includes(target)
+      }) || leads[0]
+    if (match) {
+      pendingAutoOpenPhoneRef.current = null
+      handleViewLead(match)
+    }
+  }, [leads, loading])
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -321,8 +351,13 @@ function LeadsContent() {
 
   useEffect(() => {
     if (typeof window !== 'undefined' && isOsmoRo) {
-      const savedTab = localStorage.getItem('osmo_lead_tab') || 'unfiltered'
-      setLeadTypeFilterState(savedTab)
+      const params = new URLSearchParams(window.location.search)
+      if (params.get('search')) {
+        setLeadTypeFilterState('all')
+      } else {
+        const savedTab = localStorage.getItem('osmo_lead_tab') || 'unfiltered'
+        setLeadTypeFilterState(savedTab)
+      }
     } else if (!isOsmoRo) {
       setLeadTypeFilterState('all')
     }
@@ -379,6 +414,9 @@ function LeadsContent() {
   const [activeLead, setActiveLead] = useState<Lead | null>(null)
   
   // Edit State inside Drawer
+  const [editName, setEditName] = useState('')
+  const [isEditingHeaderName, setIsEditingHeaderName] = useState(false)
+  const [savingHeaderName, setSavingHeaderName] = useState(false)
   const [editStage, setEditStage] = useState('')
   const [editQuality, setEditQuality] = useState('')
   const [editScore, setEditScore] = useState(0)
@@ -853,10 +891,13 @@ function LeadsContent() {
         ...(token ? { 'Authorization': `Bearer ${token}` } : {})
       }
 
+      const trimmedName = editName.trim() || activeLead.name || activeLead.customer_name || ''
       const updates: any = {
         id: activeLead.id,
         conversation_id: activeLead.conversation_id,
         phone_number: activeLead.phone_number,
+        name: trimmedName,
+        customer_name: trimmedName,
         stage: editStage,
         lead_quality: editQuality || null,
         lead_score: editScore,
@@ -889,9 +930,9 @@ function LeadsContent() {
         fetch(`/api/conversations/${targetConvId}`, {
           method: 'PATCH',
           headers,
-          body: JSON.stringify({ lead_type: editCategory, osmo_category: editCategory, stage: editStage, state: editState, district: editDistrict, pincode: editPincode })
+          body: JSON.stringify({ name: trimmedName, lead_type: editCategory, osmo_category: editCategory, stage: editStage, state: editState, district: editDistrict, pincode: editPincode })
         }).catch(console.error)
-        window.dispatchEvent(new CustomEvent('update-conversation', { detail: { id: targetConvId, lead_type: editCategory, category: editCategory, osmo_category: editCategory, stage: editStage } }))
+        window.dispatchEvent(new CustomEvent('update-conversation', { detail: { id: targetConvId, name: trimmedName, lead_type: editCategory, category: editCategory, osmo_category: editCategory, stage: editStage } }))
       }
       
       const mergedMeta = { ...editMetadata, lead_type: editCategory, category: editCategory, osmo_category: editCategory, state: editState, district: editDistrict, pincode: editPincode }
@@ -926,6 +967,8 @@ function LeadsContent() {
     
     const resolvedNotes = lead.notes || (meta as any)?.notes || (lead as any)?.conversations?.[0]?.notes || (lead as any)?.conversations?.notes || ''
     setActiveLead({ ...lead, metadata: meta, notes: resolvedNotes })
+    setEditName(lead.name || lead.customer_name || '')
+    setIsEditingHeaderName(false)
     setLeadNotes(resolvedNotes)
     setNotesSaved(false)
     setEditStage(stage)
@@ -952,6 +995,58 @@ function LeadsContent() {
           body: JSON.stringify({ unread_count: 0 })
         }).catch(() => {})
       })
+    }
+  }
+
+  // Quick inline save for Lead Name from Drawer Header
+  const handleSaveHeaderName = async () => {
+    if (!activeLead || savingHeaderName) return
+    const trimmedName = editName.trim()
+    if (!trimmedName) {
+      setEditName(activeLead.name || activeLead.customer_name || '')
+      setIsEditingHeaderName(false)
+      return
+    }
+    setSavingHeaderName(true)
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      const token = session?.access_token || ''
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+      }
+
+      const res = await fetch('/api/leads', {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({
+          id: activeLead.id,
+          conversation_id: activeLead.conversation_id,
+          phone_number: activeLead.phone_number,
+          name: trimmedName,
+          customer_name: trimmedName,
+        })
+      })
+      if (!res.ok) throw new Error('Failed to update lead name')
+
+      const targetConvId = activeLead.conversation_id || (activeLead.id && activeLead.id.length > 20 ? activeLead.id : null)
+      if (targetConvId) {
+        fetch(`/api/conversations/${targetConvId}`, {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify({ name: trimmedName })
+        }).catch(console.error)
+        window.dispatchEvent(new CustomEvent('update-conversation', { detail: { id: targetConvId, name: trimmedName } }))
+      }
+
+      setLeads(prev => prev.map(l => (l.id === activeLead.id || (l.phone_number && activeLead.phone_number && l.phone_number === activeLead.phone_number)) ? { ...l, name: trimmedName, customer_name: trimmedName } : l))
+      setActiveLead(prev => prev ? { ...prev, name: trimmedName, customer_name: trimmedName } : null)
+      setIsEditingHeaderName(false)
+    } catch (err) {
+      console.error(err)
+      alert('Failed to update lead name.')
+    } finally {
+      setSavingHeaderName(false)
     }
   }
 
@@ -2704,7 +2799,62 @@ function LeadsContent() {
                 {/* Details Section */}
                 <div className="space-y-4">
                   <div className="text-center pb-5 border-b border-gray-100 dark:border-gray-800/50">
-                    <h3 className="text-2xl font-black text-gray-900 dark:text-white tracking-tight">{activeLead.name || 'Unknown'}</h3>
+                    {isEditingHeaderName ? (
+                      <div className="flex items-center justify-center gap-2 max-w-xs mx-auto">
+                        <input
+                          type="text"
+                          value={editName}
+                          onChange={(e) => setEditName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault()
+                              handleSaveHeaderName()
+                            } else if (e.key === 'Escape') {
+                              setEditName(activeLead.name || activeLead.customer_name || '')
+                              setIsEditingHeaderName(false)
+                            }
+                          }}
+                          placeholder="Enter lead name"
+                          autoFocus
+                          className="flex-1 min-w-0 px-3 py-1.5 text-sm font-bold text-center rounded-xl bg-gray-50 dark:bg-gray-900 border border-emerald-400 dark:border-emerald-600 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleSaveHeaderName}
+                          disabled={savingHeaderName}
+                          className="p-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white disabled:opacity-50 transition-colors cursor-pointer"
+                          title="Save name"
+                        >
+                          {savingHeaderName ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditName(activeLead.name || activeLead.customer_name || '')
+                            setIsEditingHeaderName(false)
+                          }}
+                          className="p-1.5 rounded-xl bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-500 transition-colors cursor-pointer"
+                          title="Cancel"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-center gap-2">
+                        <h3 className="text-2xl font-black text-gray-900 dark:text-white tracking-tight">{activeLead.name || 'Unknown'}</h3>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditName(activeLead.name || activeLead.customer_name || '')
+                            setIsEditingHeaderName(true)
+                          }}
+                          className="p-1.5 rounded-lg text-gray-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition-colors cursor-pointer"
+                          title="Edit lead name"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
                     <p className="text-sm text-gray-500 flex items-center justify-center gap-1.5 mt-1 font-mono">
                       <Phone className="w-3.5 h-3.5" />
                       {activeLead.phone_number}
@@ -2843,6 +2993,18 @@ function LeadsContent() {
                   <h4 className="text-[10px] font-black uppercase text-emerald-500 tracking-widest">CRM Management</h4>
 
                   <div className="space-y-3">
+                    {/* Lead Name */}
+                    <div>
+                      <label className="text-xs text-gray-500 block mb-1">Lead Name</label>
+                      <input
+                        type="text"
+                        value={editName}
+                        onChange={(e) => setEditName(e.target.value)}
+                        placeholder="Enter lead name"
+                        className="w-full border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 px-3 py-2 rounded-lg text-sm focus:outline-none focus:border-emerald-500 font-semibold text-gray-900 dark:text-white"
+                      />
+                    </div>
+
                     {/* Stage selector */}
                     <div>
                       <label className="text-xs text-gray-500 block mb-1">Lead Stage</label>

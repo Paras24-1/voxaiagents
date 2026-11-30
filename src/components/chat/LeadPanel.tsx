@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useEffect } from 'react'
+import Link from 'next/link'
 import { createPortal } from 'react-dom'
 import { Conversation, Lead, LeadActivity } from '@/types'
 import { supabase } from '@/lib/supabaseClient'
@@ -8,7 +9,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 
 import { INDIAN_STATES } from '@/lib/constants'
 import { formatLeadSerialNumber } from '@/lib/leadUtils'
-import { RefreshCw, Phone, User, Target, MapPin, Wrench, Star, CheckCircle, MessageSquare, TrendingUp, StickyNote, Save, Calendar, Clock, Trash2, X, Plus, Check, Edit2, Ban, ChevronDown, Loader2, Tag, ArrowLeft, Hash } from 'lucide-react'
+import { RefreshCw, Phone, User, Target, MapPin, Wrench, Star, CheckCircle, MessageSquare, TrendingUp, StickyNote, Save, Calendar, Clock, Trash2, X, Plus, Check, Edit2, Ban, ChevronDown, Loader2, Tag, ArrowLeft, Hash, ExternalLink } from 'lucide-react'
 
 const getLocalDateString = (d: Date) => {
   const year = d.getFullYear();
@@ -773,6 +774,16 @@ export default function LeadPanel({ conversation, lead, onLeadUpdate, onBack }: 
             <p className="text-[10px] font-bold text-emerald-600/80 dark:text-emerald-400/80 uppercase tracking-wider truncate">Live CRM Database Sync</p>
           </div>
         </div>
+        {(lead?.phone_number || conversation?.phone_number) && (
+          <Link
+            href={`/leads?search=${encodeURIComponent(lead?.phone_number || conversation?.phone_number || '')}&open=1`}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-all shrink-0"
+            title="Open this lead in CRM Portal"
+          >
+            <ExternalLink className="w-3 h-3" />
+            <span>Open in CRM</span>
+          </Link>
+        )}
       </div>
 
       {/* Content */}
