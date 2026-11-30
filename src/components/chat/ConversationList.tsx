@@ -210,12 +210,13 @@ export default function ConversationList({ selectedId, onSelect, onDelete }: Pro
 
   useEffect(() => {
     const handleLeadUpdated = () => {
-      refetch()
+      // Only refresh tab counts; do NOT refetch() the whole list so scroll position
+      // and the currently selected chat stay intact without a loading skeleton flash.
       fetchCategoryStats()
     }
     window.addEventListener('lead-updated', handleLeadUpdated)
     return () => window.removeEventListener('lead-updated', handleLeadUpdated)
-  }, [refetch, fetchCategoryStats])
+  }, [fetchCategoryStats])
 
   useEffect(() => {
     if (prevTabRef.current !== osmoTab) {
@@ -301,6 +302,7 @@ export default function ConversationList({ selectedId, onSelect, onDelete }: Pro
     return conversations
       .filter(c => {
         if (!isOsmo) return true
+        if (selectedId && c.id === selectedId) return true
         return extractOsmoCategory(c) === osmoTab.toLowerCase()
       })
       .filter((c) => {
@@ -315,7 +317,7 @@ export default function ConversationList({ selectedId, onSelect, onDelete }: Pro
         return true
       })
       .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())
-  }, [conversations, isOsmo, osmoTab, unread, channelFilter])
+  }, [conversations, isOsmo, osmoTab, unread, channelFilter, selectedId])
 
   const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const { scrollTop, scrollHeight, clientHeight } = e.currentTarget
