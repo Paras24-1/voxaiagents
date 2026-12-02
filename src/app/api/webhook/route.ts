@@ -33,6 +33,12 @@ function setCached<T>(map: Map<string, CacheEntry<T>>, key: string, value: T, tt
   map.set(key, { value, expiresAt: Date.now() + ttl })
 }
 
+// Secondary WhatsApp phone_number_id / waba_id -> org_id mappings for tenants running multiple WABAs/numbers
+const SECONDARY_WHATSAPP_ORG_MAP: Record<string, string> = {
+  '235529944907615': '4eb73b27-8a05-425c-bd85-965ddd7b2979', // Li-Mat Coexistence phone_number_id
+  '1435260136834056': '4eb73b27-8a05-425c-bd85-965ddd7b2979', // Li-Mat Coexistence waba_id
+}
+
 async function resolveOrgId(orgSlug: string, phoneId?: string, wabaId?: string): Promise<string | null> {
   // Prefer phone_number_id / waba_id so a single master Meta webhook URL routes every tenant accurately
   if (phoneId) {
@@ -63,6 +69,15 @@ async function resolveOrgId(orgSlug: string, phoneId?: string, wabaId?: string):
       setCached(orgLookupCache, `wabaId:${wabaId}`, settings.org_id)
       return settings.org_id
     }
+  }
+
+  const secondaryOrgId =
+    (phoneId && SECONDARY_WHATSAPP_ORG_MAP[phoneId]) ||
+    (wabaId && SECONDARY_WHATSAPP_ORG_MAP[wabaId])
+  if (secondaryOrgId) {
+    if (phoneId) setCached(orgLookupCache, `phoneId:${phoneId}`, secondaryOrgId)
+    if (wabaId) setCached(orgLookupCache, `wabaId:${wabaId}`, secondaryOrgId)
+    return secondaryOrgId
   }
 
   if (orgSlug) {
