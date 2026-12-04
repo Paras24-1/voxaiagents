@@ -50,8 +50,8 @@ export default function WebRTCCallModal({ agentId, agentName, contactId, onClose
   const analyserRef = useRef<AnalyserNode | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const volumeTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const audioQueueRef = useRef<AudioBuffer[]>([]);
-  const isPlayingRef = useRef(false);
+  const activeSourcesRef = useRef<AudioBufferSourceNode[]>([]);
+  const nextPlayTimeRef = useRef<number>(0);
   const audioOutContextRef = useRef<AudioContext | null>(null);
   const isMutedRef = useRef(false);
 
@@ -60,7 +60,20 @@ export default function WebRTCCallModal({ agentId, agentName, contactId, onClose
     isMutedRef.current = isMuted;
   }, [isMuted]);
 
+  const clearAudioQueue = useCallback(() => {
+    activeSourcesRef.current.forEach((source) => {
+      try {
+        source.stop();
+        source.disconnect();
+      } catch {}
+    });
+    activeSourcesRef.current = [];
+    nextPlayTimeRef.current = 0;
+  }, []);
+
   const cleanup = useCallback(() => {
+    clearAudioQueue();
+
     // Stop mic stream tracks
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
@@ -86,7 +99,7 @@ export default function WebRTCCallModal({ agentId, agentName, contactId, onClose
     // Clear timers
     if (timerRef.current) clearInterval(timerRef.current);
     if (volumeTimerRef.current) clearInterval(volumeTimerRef.current);
-  }, []);
+  }, [clearAudioQueue]);
 
   // Float32 PCM → 16-bit PCM buffer
   function float32ToPcm16(float32Array: Float32Array): Int16Array {
@@ -118,7 +131,7 @@ export default function WebRTCCallModal({ agentId, agentName, contactId, onClose
     return new Int16Array(bytes.buffer);
   }
 
-  // Play audio received from the server (Gemini response — 24kHz PCM16)
+  // Play audio received from the server (Gemini response — 24kHz PCM16) using gapless scheduling
   const playAudio = useCallback(async (base64Audio: string, sampleRate = 24000) => {
     try {
       if (
@@ -130,37 +143,38 @@ export default function WebRTCCallModal({ agentId, agentName, contactId, onClose
           await audioOutContextRef.current.close();
         }
         audioOutContextRef.current = new AudioContext({ sampleRate });
+        nextPlayTimeRef.current = 0;
       }
       const ctx = audioOutContextRef.current;
+      if (ctx.state === "suspended") {
+        await ctx.resume();
+      }
       const pcm16 = base64ToPcm16(base64Audio);
+      if (pcm16.length === 0) return;
+
       const float32 = new Float32Array(pcm16.length);
       for (let i = 0; i < pcm16.length; i++) {
         float32[i] = pcm16[i] / 32768.0;
       }
       const audioBuffer = ctx.createBuffer(1, float32.length, sampleRate);
       audioBuffer.copyToChannel(float32, 0);
-      audioQueueRef.current.push(audioBuffer);
-      if (!isPlayingRef.current) {
-        playNextInQueue(ctx);
-      }
+
+      const source = ctx.createBufferSource();
+      source.buffer = audioBuffer;
+      source.connect(ctx.destination);
+
+      const startTime = Math.max(ctx.currentTime, nextPlayTimeRef.current);
+      nextPlayTimeRef.current = startTime + audioBuffer.duration;
+      activeSourcesRef.current.push(source);
+
+      source.onended = () => {
+        activeSourcesRef.current = activeSourcesRef.current.filter((s) => s !== source);
+      };
+      source.start(startTime);
     } catch (err) {
       console.error("[WebRTC] Error playing audio:", err);
     }
   }, []);
-
-  function playNextInQueue(ctx: AudioContext) {
-    if (audioQueueRef.current.length === 0) {
-      isPlayingRef.current = false;
-      return;
-    }
-    isPlayingRef.current = true;
-    const buffer = audioQueueRef.current.shift()!;
-    const source = ctx.createBufferSource();
-    source.buffer = buffer;
-    source.connect(ctx.destination);
-    source.onended = () => playNextInQueue(ctx);
-    source.start();
-  }
 
   const startCall = useCallback(async () => {
     setCallState("requesting_mic");
@@ -228,11 +242,14 @@ export default function WebRTCCallModal({ agentId, agentName, contactId, onClose
       analyserRef.current = analyser;
       source.connect(analyser);
 
-      // ScriptProcessor to capture raw PCM frames
+      // ScriptProcessor to capture raw PCM frames (routed through silent GainNode to avoid mic echo)
       const processor = ctx.createScriptProcessor(4096, 1, 1);
       processorRef.current = processor;
+      const silentGain = ctx.createGain();
+      silentGain.gain.value = 0;
       analyser.connect(processor);
-      processor.connect(ctx.destination);
+      processor.connect(silentGain);
+      silentGain.connect(ctx.destination);
 
       processor.onaudioprocess = (e: AudioProcessingEvent) => {
         if (isMutedRef.current || ws.readyState !== WebSocket.OPEN) return;
@@ -256,6 +273,8 @@ export default function WebRTCCallModal({ agentId, agentName, contactId, onClose
         const msg = JSON.parse(e.data as string);
         if (msg.event === "audio" && msg.payload) {
           playAudio(msg.payload, msg.sampleRate ?? 24000);
+        } else if (msg.event === "clear") {
+          clearAudioQueue();
         } else if (msg.event === "callTransferSimulated") {
           setStatusText(`Transferred to ${msg.targetNumber}`);
           setCallState("ended");
@@ -279,7 +298,7 @@ export default function WebRTCCallModal({ agentId, agentName, contactId, onClose
       );
       if (timerRef.current) clearInterval(timerRef.current);
     };
-  }, [agentId, agentName, contactId, playAudio, cleanup]);
+  }, [agentId, agentName, contactId, playAudio, cleanup, clearAudioQueue]);
 
   const endCall = useCallback(() => {
     cleanup();
