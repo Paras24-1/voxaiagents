@@ -195,7 +195,9 @@ export default function CreateTemplateModal({ isOpen, onClose, onSuccess }: Crea
                     className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white font-bold focus:outline-none"
                   >
                     <option value="en_US">English (en_US)</option>
+                    <option value="en_IN">English (India) (en_IN)</option>
                     <option value="hi">Hindi (hi)</option>
+                    <option value="kn">Kannada (kn)</option>
                     <option value="es">Spanish (es)</option>
                     <option value="ar">Arabic (ar)</option>
                   </select>
