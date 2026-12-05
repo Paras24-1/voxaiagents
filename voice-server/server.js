@@ -2357,38 +2357,6 @@ wss.on('connection', async (ws, request) => {
     }
   }
 
-  // Fallback: Query CRM database directly if leadContext is missing or does not have assigned employee details
-  if ((!leadContext || !leadContext.assigned_employee_phone) && customerPhone) {
-    console.log(`[WebSocket] Lead context or employee phone is missing. Querying CRM database fallback for customerPhone: ${customerPhone}`);
-    const crmEmployee = await lookupCrmAssignedEmployee(customerPhone);
-    if (crmEmployee) {
-      leadContext = {
-        ...(leadContext || {}),
-        ...crmEmployee
-      };
-      if (callSid) {
-        activeCallContexts.set(callSid, leadContext);
-      }
-      console.log(`[WebSocket] Resolved and merged CRM employee context:`, JSON.stringify(crmEmployee));
-    }
-  }
-
-  // Auto Lookup active customer subscription status to inject into leadContext
-  if (customerPhone) {
-    console.log(`[WebSocket] Performing subscription status lookup for caller phone: ${customerPhone}`);
-    const subDetails = await lookupCustomerSubscription(customerPhone);
-    if (subDetails) {
-      leadContext = {
-        ...(leadContext || {}),
-        ...subDetails
-      };
-      if (callSid) {
-        activeCallContexts.set(callSid, leadContext);
-      }
-      console.log(`[WebSocket] Resolved and merged Subscription context:`, JSON.stringify(subDetails));
-    }
-  }
-
   let agentConfig = {
     name: 'Vox Assistant',
     language: 'en',
@@ -2396,9 +2364,29 @@ wss.on('connection', async (ws, request) => {
     voice_id: 'models/gemini-4-live'
   };
 
-  // Run Supabase lookups (campaign contact metadata + agent config) in parallel
-  // while simultaneously opening the Gemini Live WebSocket below.
+  // Run all Supabase/CRM lookups in parallel while simultaneously opening the Gemini Live WebSocket.
   const dbLookupPromise = Promise.all([
+    (async () => {
+      if ((!leadContext || !leadContext.assigned_employee_phone) && customerPhone) {
+        console.log(`[WebSocket] Querying CRM database fallback for customerPhone: ${customerPhone}`);
+        const crmEmployee = await lookupCrmAssignedEmployee(customerPhone);
+        if (crmEmployee) {
+          leadContext = { ...(leadContext || {}), ...crmEmployee };
+          if (callSid) activeCallContexts.set(callSid, leadContext);
+          console.log(`[WebSocket] Resolved and merged CRM employee context:`, JSON.stringify(crmEmployee));
+        }
+      }
+    })(),
+    (async () => {
+      if (customerPhone) {
+        const subDetails = await lookupCustomerSubscription(customerPhone);
+        if (subDetails) {
+          leadContext = { ...(leadContext || {}), ...subDetails };
+          if (callSid) activeCallContexts.set(callSid, leadContext);
+          console.log(`[WebSocket] Resolved and merged Subscription context:`, JSON.stringify(subDetails));
+        }
+      }
+    })(),
     (async () => {
       if (!supabase) return;
       try {
