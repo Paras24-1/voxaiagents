@@ -23,7 +23,8 @@ import {
   UserCheck,
   CheckCircle2,
   Plus,
-  Trash2
+  Trash2,
+  Search
 } from "lucide-react";
 import { useOrg } from "@/contexts/OrgContext";
 import { supabase } from "@/lib/supabaseClient";
@@ -126,6 +127,33 @@ export default function AgentConfigModal({
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [copiedEmbed, setCopiedEmbed] = useState(false);
   const [copiedAgentId, setCopiedAgentId] = useState(false);
+  const [voices, setVoices] = useState<Array<{
+    id: string;
+    display_name: string;
+    language_code?: string;
+    accent?: string;
+    persona?: string;
+    gender?: string;
+    description?: string;
+  }>>([]);
+  const [loadingVoices, setLoadingVoices] = useState(false);
+  const [voiceSearch, setVoiceSearch] = useState("");
+  const [voiceGender, setVoiceGender] = useState<"all" | "female" | "male">("all");
+  const [voiceLang, setVoiceLang] = useState<string>("all");
+
+  useEffect(() => {
+    if (!isOpen || voices.length > 0) return;
+    setLoadingVoices(true);
+    fetch("/api/voice/voices")
+      .then((r) => r.json())
+      .then((d) => {
+        if (Array.isArray(d.voices) && d.voices.length > 0) {
+          setVoices(d.voices);
+        }
+      })
+      .catch(() => {})
+      .finally(() => setLoadingVoices(false));
+  }, [isOpen, voices.length]);
 
   useEffect(() => {
     if (agent) {
@@ -446,40 +474,134 @@ export default function AgentConfigModal({
                 />
               </div>
 
-              {/* Gemini Voice Selector */}
-              <div>
-                <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-2">
-                  Gemini Multimodal Live Voice Profile
-                </label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                  {VOICE_PROFILES.map((v) => {
-                    const isSelected = formData.voice_profile === v.id;
-                    return (
-                      <div
-                        key={v.id}
-                        onClick={() => setFormData({ ...formData, voice_profile: v.id })}
-                        className={`cursor-pointer p-3.5 rounded-2xl border transition-all text-left flex flex-col justify-between ${
-                          isSelected
-                            ? "border-blue-600 bg-blue-50/60 dark:bg-blue-950/40 dark:border-blue-500 shadow-sm ring-1 ring-blue-500"
-                            : "border-gray-200 dark:border-gray-800 hover:border-gray-300 dark:hover:border-gray-700 bg-white dark:bg-gray-850"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="font-extrabold text-sm text-gray-900 dark:text-white flex items-center gap-1.5">
-                            <span>{v.emoji}</span>
-                            {v.label}
-                          </span>
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-400">
-                            {v.gender}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-gray-500 dark:text-gray-400">
-                          {v.tone}
-                        </p>
-                      </div>
-                    );
-                  })}
+              {/* Gemini 4 Live Voice Selector (2,000+ Voices) */}
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300">
+                    Gemini 4 Live Voice Profile{" "}
+                    <span className="font-normal text-gray-400">
+                      ({loadingVoices ? "loading catalog..." : `${voices.length || 5} voices available`})
+                    </span>
+                  </label>
+                  <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+                    Selected: {formData.voice_profile || "Aoede"}
+                  </span>
                 </div>
+
+                {/* Search & Filters */}
+                <div className="flex flex-wrap gap-2">
+                  <div className="relative flex-1 min-w-[180px]">
+                    <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={voiceSearch}
+                      onChange={(e) => setVoiceSearch(e.target.value)}
+                      placeholder="Search voice name, accent, language (e.g. Indian, hi-IN, warm)..."
+                      className="w-full pl-8 pr-3 py-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+                  <select
+                    value={voiceGender}
+                    onChange={(e) => setVoiceGender(e.target.value as any)}
+                    className="px-2.5 py-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-xs text-gray-700 dark:text-gray-200"
+                  >
+                    <option value="all">All Genders</option>
+                    <option value="female">Female</option>
+                    <option value="male">Male</option>
+                  </select>
+                  <select
+                    value={voiceLang}
+                    onChange={(e) => setVoiceLang(e.target.value)}
+                    className="px-2.5 py-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-xs text-gray-700 dark:text-gray-200"
+                  >
+                    <option value="all">All Languages</option>
+                    <option value="en-IN">English (India)</option>
+                    <option value="hi-IN">Hindi (India)</option>
+                    <option value="mr-IN">Marathi (India)</option>
+                    <option value="en-US">English (US)</option>
+                    <option value="en-GB">English (UK)</option>
+                  </select>
+                </div>
+
+                {/* Voice Grid */}
+                {(() => {
+                  const sourceList: typeof voices =
+                    voices.length > 0
+                      ? voices
+                      : VOICE_PROFILES.map((v) => ({
+                          id: v.id,
+                          display_name: v.label,
+                          gender: v.gender.toLowerCase(),
+                          description: v.tone
+                        }));
+                  const q = voiceSearch.trim().toLowerCase();
+                  const filtered = sourceList.filter((v) => {
+                    if (voiceGender !== "all" && (v.gender || "").toLowerCase() !== voiceGender) return false;
+                    if (voiceLang !== "all" && (v.language_code || "").toLowerCase() !== voiceLang.toLowerCase()) return false;
+                    if (!q) return true;
+                    return (
+                      (v.display_name || "").toLowerCase().includes(q) ||
+                      (v.id || "").toLowerCase().includes(q) ||
+                      (v.accent || "").toLowerCase().includes(q) ||
+                      (v.language_code || "").toLowerCase().includes(q) ||
+                      (v.persona || "").toLowerCase().includes(q) ||
+                      (v.description || "").toLowerCase().includes(q)
+                    );
+                  });
+                  const visible = filtered.slice(0, 60);
+
+                  return (
+                    <>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 max-h-60 overflow-y-auto pr-1">
+                        {visible.map((v) => {
+                          const isSelected = (formData.voice_profile || "").toLowerCase() === v.id.toLowerCase();
+                          return (
+                            <div
+                              key={v.id}
+                              onClick={() => setFormData({ ...formData, voice_profile: v.id })}
+                              className={`cursor-pointer p-3 rounded-2xl border transition-all text-left flex flex-col justify-between ${
+                                isSelected
+                                  ? "border-blue-600 bg-blue-50/60 dark:bg-blue-950/40 dark:border-blue-500 shadow-sm ring-1 ring-blue-500"
+                                  : "border-gray-200 dark:border-gray-800 hover:border-gray-300 dark:hover:border-gray-700 bg-white dark:bg-gray-850"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1 mb-1">
+                                <span className="font-bold text-xs text-gray-900 dark:text-white truncate">
+                                  {v.display_name}
+                                </span>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  {v.language_code && (
+                                    <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-900/40 text-blue-600 dark:text-blue-300">
+                                      {v.language_code}
+                                    </span>
+                                  )}
+                                  {v.gender && (
+                                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-400 capitalize">
+                                      {v.gender}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                              <p className="text-[10.5px] text-gray-500 dark:text-gray-400 line-clamp-2">
+                                {v.accent ? `${v.accent} • ` : ""}{v.description || v.persona || "Gemini 4 preset voice"}
+                              </p>
+                            </div>
+                          );
+                        })}
+                        {visible.length === 0 && (
+                          <div className="col-span-full py-6 text-center text-xs text-gray-400">
+                            No voices match &ldquo;{voiceSearch}&rdquo;. Try clearing filters.
+                          </div>
+                        )}
+                      </div>
+                      {filtered.length > 60 && (
+                        <p className="text-[11px] text-gray-400">
+                          Showing 60 of {filtered.length} matching voices — refine your search to narrow down.
+                        </p>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
 
               {/* Persona Emotion / Tone */}
