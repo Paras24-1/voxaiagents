@@ -63,34 +63,66 @@ function mulawToPcm16(mulawBuffer) {
   return Buffer.from(outSamples.buffer, outSamples.byteOffset, outSamples.byteLength);
 }
 
+// Precompute 15-tap Hamming-windowed sinc low-pass FIR filter (3.4 kHz cutoff @ 24 kHz)
+// for clean 24kHz -> 8kHz decimation without aliasing/metallic artifacts.
+const FIR_TAPS = 15;
+const FIR_HALF = 7;
+const FIR_COEFFS = new Float64Array(FIR_TAPS);
+(() => {
+  const fc = 3400 / 24000;
+  let sum = 0;
+  for (let n = 0; n < FIR_TAPS; n++) {
+    const k = n - FIR_HALF;
+    const sinc = k === 0 ? 2 * fc : Math.sin(2 * Math.PI * fc * k) / (Math.PI * k);
+    const window = 0.54 - 0.46 * Math.cos((2 * Math.PI * n) / (FIR_TAPS - 1));
+    FIR_COEFFS[n] = sinc * window;
+    sum += FIR_COEFFS[n];
+  }
+  for (let n = 0; n < FIR_TAPS; n++) {
+    FIR_COEFFS[n] /= sum;
+  }
+})();
+
+/**
+ * Low-pass filters and decimates 24kHz 16-bit PCM to 8kHz Int16Array samples.
+ * @param {Buffer} pcm24Buffer
+ * @returns {Int16Array}
+ */
+function downsample24To8(pcm24Buffer) {
+  const numSamples = Math.floor(pcm24Buffer.length / 2);
+  const inSamples = new Int16Array(numSamples);
+  for (let i = 0; i < numSamples; i++) {
+    inSamples[i] = pcm24Buffer.readInt16LE(i * 2);
+  }
+
+  const M = Math.floor(numSamples / 3);
+  const outSamples = new Int16Array(M);
+  for (let i = 0; i < M; i++) {
+    const center = 3 * i + 1;
+    let acc = 0;
+    for (let t = 0; t < FIR_TAPS; t++) {
+      let idx = center + (t - FIR_HALF);
+      if (idx < 0) idx = 0;
+      else if (idx >= numSamples) idx = numSamples - 1;
+      acc += inSamples[idx] * FIR_COEFFS[t];
+    }
+    const clamped = Math.max(-32768, Math.min(32767, Math.round(acc)));
+    outSamples[i] = clamped;
+  }
+  return outSamples;
+}
+
 /**
  * Resamples 24kHz linear PCM (mono, 16-bit, little-endian) to 8kHz mu-law (mono, 8-bit)
  * @param {Buffer} pcm24Buffer 
  * @returns {Buffer}
  */
 function pcm24ToMulaw(pcm24Buffer) {
-  const numSamples = Math.floor(pcm24Buffer.length / 2);
-  const inSamples = new Int16Array(numSamples);
-  
-  // Safe read from Buffer to avoid misaligned ArrayBuffer access
-  for (let i = 0; i < numSamples; i++) {
-    inSamples[i] = pcm24Buffer.readInt16LE(i * 2);
+  const downsampled = downsample24To8(pcm24Buffer);
+  const outMulaw = Buffer.alloc(downsampled.length);
+  for (let i = 0; i < downsampled.length; i++) {
+    outMulaw[i] = linearToMuLawTable[downsampled[i] + 32768];
   }
-  
-  // Decimate by 3 with average anti-aliasing filter
-  const M = Math.floor(numSamples / 3);
-  const outMulaw = Buffer.alloc(M);
-  
-  for (let i = 0; i < M; i++) {
-    const s0 = inSamples[3 * i];
-    const s1 = inSamples[3 * i + 1];
-    const s2 = inSamples[3 * i + 2];
-    const avg = Math.round((s0 + s1 + s2) / 3);
-    
-    // Fast O(1) table lookup
-    outMulaw[i] = linearToMuLawTable[avg + 32768];
-  }
-  
   return outMulaw;
 }
 
@@ -153,21 +185,7 @@ function pcm8ToPcm16(pcm8Buffer) {
  * @returns {Buffer}
  */
 function pcm24ToPcm8(pcm24Buffer) {
-  const numSamples = Math.floor(pcm24Buffer.length / 2);
-  const inSamples = new Int16Array(numSamples);
-  for (let i = 0; i < numSamples; i++) {
-    inSamples[i] = pcm24Buffer.readInt16LE(i * 2);
-  }
-  
-  const M = Math.floor(numSamples / 3);
-  const outSamples = new Int16Array(M);
-  for (let i = 0; i < M; i++) {
-    const s0 = inSamples[3 * i];
-    const s1 = inSamples[3 * i + 1];
-    const s2 = inSamples[3 * i + 2];
-    outSamples[i] = Math.round((s0 + s1 + s2) / 3);
-  }
-  
+  const outSamples = downsample24To8(pcm24Buffer);
   return Buffer.from(outSamples.buffer, outSamples.byteOffset, outSamples.byteLength);
 }
 

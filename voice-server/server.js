@@ -2308,59 +2308,6 @@ wss.on('connection', async (ws, request) => {
     }
   }
 
-  // Fetch callSid and metadata from database for outbound campaign calls
-  if (supabase) {
-    try {
-      let campaignContactDetails = null;
-      if (contactId && contactId !== 'direct') {
-        const { data } = await supabase
-          .from('campaign_contacts')
-          .select('*, campaigns(name, phonebooks(name))')
-          .eq('id', contactId)
-          .maybeSingle();
-        if (data) {
-          campaignContactDetails = data;
-          if (data.call_sid) {
-            callSid = data.call_sid;
-            console.log(`[WebSocket] Resolved callSid ${callSid} from database for contactId=${contactId}`);
-          }
-        }
-      } else if (customerPhone) {
-        const cleanNum = customerPhone.replace(/[^\d]/g, '').slice(-10);
-        if (cleanNum) {
-          const { data } = await supabase
-            .from('campaign_contacts')
-            .select('*, campaigns(name, phonebooks(name))')
-            .ilike('phone_number', `%${cleanNum}%`)
-            .limit(1)
-            .maybeSingle();
-          if (data) {
-            campaignContactDetails = data;
-          }
-        }
-      }
-
-      if (campaignContactDetails) {
-        const camp = Array.isArray(campaignContactDetails.campaigns)
-          ? campaignContactDetails.campaigns[0]
-          : campaignContactDetails.campaigns;
-
-        leadContext = {
-          ...(leadContext || {}),
-          name: campaignContactDetails.name || leadContext?.name,
-          phone_number: campaignContactDetails.phone_number || leadContext?.phone_number,
-          lead_type: campaignContactDetails.lead_type || leadContext?.lead_type || "Outbound",
-          lead_source: campaignContactDetails.lead_source || leadContext?.lead_source || "Imported",
-          lead_temperature: campaignContactDetails.lead_temperature || leadContext?.lead_temperature || "Cold",
-          category: campaignContactDetails.category || leadContext?.category || "General Business"
-        };
-        console.log(`[WebSocket] Enriched leadContext with database metadata:`, JSON.stringify(leadContext));
-      }
-    } catch (e) {
-      console.error('[WebSocket] Error resolving campaign contact details:', e);
-    }
-  }
-
   let agentConfig = {
     name: 'Vox Assistant',
     language: 'en',
@@ -2368,25 +2315,78 @@ wss.on('connection', async (ws, request) => {
     voice_id: 'models/gemini-4-live'
   };
 
-  // Fetch Agent settings from Supabase if available
-  if (supabase && agentId && agentId !== 'default' && agentId !== 'new') {
-    try {
-      const { data, error } = await supabase
-        .from('agents')
-        .select('*')
-        .eq('id', agentId)
-        .single();
-      
-      if (data && !error) {
-        agentConfig = data;
-        console.log(`[Supabase] Loaded agent config: ${agentConfig.name}`);
-      } else {
-        console.error(`[Supabase] Agent config error: ${error?.message || 'Agent not found'}`);
+  // Run Supabase lookups (campaign contact metadata + agent config) in parallel
+  // while simultaneously opening the Gemini Live WebSocket below.
+  const dbLookupPromise = Promise.all([
+    (async () => {
+      if (!supabase) return;
+      try {
+        let campaignContactDetails = null;
+        if (contactId && contactId !== 'direct') {
+          const { data } = await supabase
+            .from('campaign_contacts')
+            .select('*, voice_campaigns(name)')
+            .eq('id', contactId)
+            .maybeSingle();
+          if (data) {
+            campaignContactDetails = data;
+            if (data.call_sid) {
+              callSid = data.call_sid;
+              console.log(`[WebSocket] Resolved callSid ${callSid} from database for contactId=${contactId}`);
+            }
+          }
+        } else if (customerPhone && !leadContext) {
+          const cleanNum = customerPhone.replace(/[^\d]/g, '').slice(-10);
+          if (cleanNum) {
+            const { data } = await supabase
+              .from('campaign_contacts')
+              .select('*, voice_campaigns(name)')
+              .ilike('phone_number', `%${cleanNum}%`)
+              .order('created_at', { ascending: false })
+              .limit(1)
+              .maybeSingle();
+            if (data) {
+              campaignContactDetails = data;
+            }
+          }
+        }
+
+        if (campaignContactDetails) {
+          leadContext = {
+            ...(leadContext || {}),
+            name: campaignContactDetails.name || leadContext?.name,
+            phone_number: campaignContactDetails.phone_number || leadContext?.phone_number,
+            lead_type: campaignContactDetails.lead_type || leadContext?.lead_type || "Outbound",
+            lead_source: campaignContactDetails.lead_source || leadContext?.lead_source || "Imported",
+            lead_temperature: campaignContactDetails.lead_temperature || leadContext?.lead_temperature || "Cold",
+            category: campaignContactDetails.category || leadContext?.category || "General Business"
+          };
+          console.log(`[WebSocket] Enriched leadContext with database metadata:`, JSON.stringify(leadContext));
+        }
+      } catch (e) {
+        console.error('[WebSocket] Error resolving campaign contact details:', e);
       }
-    } catch (err) {
-      console.error('[Supabase] Failed to fetch agent from DB:', err);
-    }
-  }
+    })(),
+    (async () => {
+      if (!supabase || !agentId || agentId === 'default' || agentId === 'new') return;
+      try {
+        const { data, error } = await supabase
+          .from('agents')
+          .select('*')
+          .eq('id', agentId)
+          .single();
+
+        if (data && !error) {
+          agentConfig = data;
+          console.log(`[Supabase] Loaded agent config: ${agentConfig.name}`);
+        } else {
+          console.error(`[Supabase] Agent config error: ${error?.message || 'Agent not found'}`);
+        }
+      } catch (err) {
+        console.error('[Supabase] Failed to fetch agent from DB:', err);
+      }
+    })()
+  ]);
 
   // Define API keys and endpoints with round-robin rotation
   const GEMINI_API_KEYS = (process.env.GEMINI_API_KEYS || process.env.GEMINI_API_KEY || '')
@@ -2457,9 +2457,10 @@ wss.on('connection', async (ws, request) => {
       });
   }
 
-  // On Gemini WS Open: Send Setup Session payload
-  geminiWs.on('open', () => {
+  // On Gemini WS Open: Wait for DB config if still in flight, then send Setup Session payload
+  geminiWs.on('open', async () => {
     console.log('[Gemini] Connected to Live API endpoint.');
+    await dbLookupPromise;
     
     const parsedTemp = Number(agentConfig.temperature);
     const generationConfig = {
