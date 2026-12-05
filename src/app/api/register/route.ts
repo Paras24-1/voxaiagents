@@ -8,6 +8,7 @@ export async function POST(req: NextRequest) {
       yourName,
       email,
       password,
+      voiceOnly,
       whatsappPhoneId,
       whatsappWabaId,
       whatsappToken,
@@ -44,12 +45,27 @@ export async function POST(req: NextRequest) {
     if (authError) throw authError
 
     // 2. Create organization
+    const isVoiceOnly = Boolean(voiceOnly)
     const { data: org, error: orgError } = await supabaseAdmin
       .from('organizations')
-      .insert({ name: companyName, slug, plan: 'trial' })
+      .insert({
+        name: companyName,
+        slug,
+        plan: 'trial',
+        voice_only: isVoiceOnly,
+        ...(isVoiceOnly ? { has_voice_ai: true } : {})
+      })
       .select()
       .single()
     if (orgError) throw orgError
+
+    // Ensure a voice_organizations row exists so Voice wallet & dashboard work immediately
+    await supabaseAdmin
+      .from('voice_organizations')
+      .insert({ id: org.id, name: companyName, wallet_balance: 0 })
+      .then(({ error }) => {
+        if (error) console.warn('[register] voice_organizations seed warning:', error.message)
+      })
 
     // 3. Create user profile as owner
     const { error: userError } = await supabaseAdmin

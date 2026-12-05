@@ -119,36 +119,38 @@ export default function Sidebar() {
     }
   }, [profile?.org_id])
 
+  const isVoiceOnly = Boolean(org?.voice_only)
+
   const navItems = [
     {
       name: 'Analytics',
       href: '/analytics',
       icon: BarChart2,
-      visible: isAdmin
+      visible: !isVoiceOnly && isAdmin
     },
     {
       name: 'Chats',
       href: '/chats',
       icon: MessageSquare,
-      visible: true
+      visible: !isVoiceOnly
     },
     {
       name: 'Canned Replies',
       href: '/canned-replies',
       icon: MessageCircle,
-      visible: true
+      visible: !isVoiceOnly
     },
     {
       name: 'Meta Templates',
       href: '/templates',
       icon: Sparkles,
-      visible: true
+      visible: !isVoiceOnly
     },
     {
       name: 'Bot Brain',
       href: '/bot-brain',
       icon: Brain,
-      visible: true
+      visible: !isVoiceOnly
     },
     {
       name: 'Voice AI',
@@ -160,61 +162,61 @@ export default function Sidebar() {
       name: 'Comments',
       href: '/comments',
       icon: MessageCircle,
-      visible: Boolean(org?.has_comments_crm)
+      visible: !isVoiceOnly && Boolean(org?.has_comments_crm)
     },
     {
       name: 'Booking Calendar',
       href: '/calendar',
       icon: Calendar,
-      visible: true
+      visible: !isVoiceOnly
     },
     {
       name: 'Followups',
       href: '/followups',
       icon: Calendar,
-      visible: true
+      visible: !isVoiceOnly
     },
     {
       name: 'Followup Workflows',
       href: '/workflows',
       icon: GitBranch,
-      visible: true
+      visible: !isVoiceOnly
     },
     {
       name: 'Lead CRM',
       href: '/leads',
       icon: Users,
-      visible: true
+      visible: !isVoiceOnly
     },
     {
       name: 'Products',
       href: '/products',
       icon: Package,
-      visible: true
+      visible: !isVoiceOnly
     },
     {
       name: 'Orders & Status',
       href: '/orders',
       icon: ShoppingBag,
-      visible: Boolean(org?.has_orders_crm)
+      visible: !isVoiceOnly && Boolean(org?.has_orders_crm)
     },
     {
       name: 'Email Inbox',
       href: '/emails',
       icon: Mail,
-      visible: Boolean(org?.has_emails_crm)
+      visible: !isVoiceOnly && Boolean(org?.has_emails_crm)
     },
     {
       name: 'Bulk Message',
       href: '/bulk',
       icon: Send,
-      visible: true
+      visible: !isVoiceOnly
     },
     {
       name: 'Leads Scraper',
       href: '/scraper',
       icon: Globe,
-      visible: true
+      visible: !isVoiceOnly
     }
   ]
 

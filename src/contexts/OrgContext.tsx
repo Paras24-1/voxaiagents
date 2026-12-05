@@ -22,6 +22,7 @@ interface Organization {
   plan: string
   subscription_status?: string
   has_voice_ai?: boolean
+  voice_only?: boolean
   has_orders_crm?: boolean
   has_comments_crm?: boolean
   has_emails_crm?: boolean

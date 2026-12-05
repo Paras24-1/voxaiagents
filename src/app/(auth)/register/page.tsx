@@ -3,12 +3,13 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
-import { MessageSquare, Loader2 } from 'lucide-react'
+import { MessageSquare, PhoneCall, Loader2 } from 'lucide-react'
 
 export default function RegisterPage() {
   const [step, setStep] = useState(1)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [voiceOnly, setVoiceOnly] = useState(false)
   const [form, setForm] = useState({
     companyName: '',
     yourName: '',
@@ -35,7 +36,7 @@ export default function RegisterPage() {
       const res = await fetch('/api/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form)
+        body: JSON.stringify({ ...form, voiceOnly })
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error)
@@ -53,23 +54,29 @@ export default function RegisterPage() {
         {/* Logo */}
         <div className="flex items-center justify-center gap-2 mb-6">
           <div className="w-10 h-10 rounded-xl bg-emerald-500 flex items-center justify-center">
-            <MessageSquare className="w-6 h-6 text-white" />
+            {voiceOnly ? <PhoneCall className="w-6 h-6 text-white" /> : <MessageSquare className="w-6 h-6 text-white" />}
           </div>
-          <span className="text-xl font-bold text-gray-900 dark:text-white">WhatsApp CRM</span>
+          <span className="text-xl font-bold text-gray-900 dark:text-white">
+            {voiceOnly ? 'VoxAI Voice' : 'WhatsApp CRM'}
+          </span>
         </div>
 
         {/* Steps indicator */}
-        <div className="flex items-center gap-2 mb-6">
-          {[1, 2].map(s => (
-            <div key={s} className={`flex-1 h-1.5 rounded-full transition-colors ${step >= s ? 'bg-emerald-500' : 'bg-gray-200 dark:bg-gray-700'}`} />
-          ))}
-        </div>
+        {!voiceOnly && (
+          <div className="flex items-center gap-2 mb-6">
+            {[1, 2].map(s => (
+              <div key={s} className={`flex-1 h-1.5 rounded-full transition-colors ${step >= s ? 'bg-emerald-500' : 'bg-gray-200 dark:bg-gray-700'}`} />
+            ))}
+          </div>
+        )}
 
         <h1 className="text-xl font-bold text-gray-900 dark:text-white mb-1">
           {step === 1 ? 'Create your account' : 'Connect WhatsApp'}
         </h1>
         <p className="text-gray-500 text-sm mb-6">
-          {step === 1 ? 'Set up your company workspace' : 'Enter your WhatsApp Business API credentials'}
+          {step === 1
+            ? (voiceOnly ? 'Set up your Voice AI workspace' : 'Set up your company workspace')
+            : 'Enter your WhatsApp Business API credentials'}
         </p>
 
         {error && (
@@ -78,9 +85,38 @@ export default function RegisterPage() {
           </div>
         )}
 
-        <form onSubmit={step === 1 ? (e) => { e.preventDefault(); setStep(2) } : handleRegister} className="space-y-4">
+        <form onSubmit={step === 1 && !voiceOnly ? (e) => { e.preventDefault(); setStep(2) } : handleRegister} className="space-y-4">
           {step === 1 ? (
             <>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">Account Type</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setVoiceOnly(false)}
+                    className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-semibold transition-all ${
+                      !voiceOnly
+                        ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 ring-1 ring-emerald-500'
+                        : 'border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800'
+                    }`}
+                  >
+                    <MessageSquare className="w-4 h-4" />
+                    WhatsApp + Voice
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVoiceOnly(true)}
+                    className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-semibold transition-all ${
+                      voiceOnly
+                        ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 ring-1 ring-emerald-500'
+                        : 'border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800'
+                    }`}
+                  >
+                    <PhoneCall className="w-4 h-4" />
+                    Voice AI Only
+                  </button>
+                </div>
+              </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Company Name</label>
                 <input
@@ -234,7 +270,7 @@ export default function RegisterPage() {
             >
               {loading ? (
                 <><Loader2 className="w-4 h-4 animate-spin" /> Creating...</>
-              ) : step === 1 ? 'Continue' : 'Create Account'}
+              ) : (step === 1 && !voiceOnly) ? 'Continue' : 'Create Account'}
             </button>
           </div>
         </form>

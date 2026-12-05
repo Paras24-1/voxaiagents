@@ -6,7 +6,7 @@ import { useOrg } from '@/contexts/OrgContext'
 import { Capacitor } from '@capacitor/core'
 
 export default function DashboardPage() {
-  const { profile, loading, user } = useOrg()
+  const { profile, org, loading, user } = useOrg()
   const router = useRouter()
 
   useEffect(() => {
@@ -28,6 +28,10 @@ export default function DashboardPage() {
       const search = typeof window !== 'undefined' ? window.location.search : ''
 
       if (profile) {
+        if (org?.voice_only) {
+          router.replace(`/voice${search}`)
+          return
+        }
         // On mobile app, default to /chats for instant access; on desktop, admin/owner goes to /analytics
         if (profile.role === 'employee' || isMobileApp) {
           router.replace(`/chats${search}`)

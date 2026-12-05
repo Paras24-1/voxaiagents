@@ -3,13 +3,13 @@
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { MessageSquare, Users, Brain, Send, Menu } from 'lucide-react'
+import { MessageSquare, Users, Brain, Send, Menu, PhoneCall } from 'lucide-react'
 import { useOrg } from '@/contexts/OrgContext'
 import { supabase } from '@/lib/supabaseClient'
 
 export default function MobileBottomNav() {
   const pathname = usePathname()
-  const { user, profile } = useOrg()
+  const { user, profile, org } = useOrg()
   const [unreadCount, setUnreadCount] = useState(0)
   const [hidden, setHidden] = useState(false)
 
@@ -75,7 +75,27 @@ export default function MobileBottomNav() {
     window.dispatchEvent(new CustomEvent('open-sidebar'))
   }
 
-  const tabs = [
+  const isVoiceOnly = Boolean(org?.voice_only)
+
+  const tabs = isVoiceOnly
+    ? [
+        {
+          name: 'Voice AI',
+          href: '/voice',
+          icon: PhoneCall,
+          badge: null,
+          isActive: Boolean(pathname?.startsWith('/voice'))
+        },
+        {
+          name: 'Menu',
+          href: '#',
+          icon: Menu,
+          badge: null,
+          onClick: openSidebar,
+          isActive: false
+        }
+      ]
+    : [
     {
       name: 'Chats',
       href: '/chats',
