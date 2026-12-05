@@ -87,6 +87,13 @@ export default function MobileBottomNav() {
           isActive: Boolean(pathname?.startsWith('/voice'))
         },
         {
+          name: 'Leads',
+          href: '/leads',
+          icon: Users,
+          badge: null,
+          isActive: Boolean(pathname?.startsWith('/leads'))
+        },
+        {
           name: 'Menu',
           href: '#',
           icon: Menu,

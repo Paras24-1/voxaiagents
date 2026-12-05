@@ -21,10 +21,18 @@ import {
   History,
   Mail,
   UserCheck,
-  CheckCircle2
+  CheckCircle2,
+  Plus,
+  Trash2
 } from "lucide-react";
 import { useOrg } from "@/contexts/OrgContext";
 import { supabase } from "@/lib/supabaseClient";
+
+export interface ExtractionField {
+  key: string;
+  label: string;
+  description: string;
+}
 
 export interface VoiceAgentData {
   id?: string;
@@ -45,6 +53,7 @@ export interface VoiceAgentData {
   avatar_url?: string;
   description?: string;
   emotion_tone: string;
+  extraction_schema?: ExtractionField[];
 }
 
 interface AgentConfigModalProps {
@@ -104,7 +113,8 @@ export default function AgentConfigModal({
     transfer_number: "",
     notification_email: "",
     description: "",
-    emotion_tone: "professional"
+    emotion_tone: "professional",
+    extraction_schema: []
   });
 
   const [activeTab, setActiveTab] = useState<"general" | "prompts" | "telephony" | "tuning" | "embed">("general");
@@ -136,7 +146,8 @@ export default function AgentConfigModal({
         transfer_number: agent.transfer_number || "",
         notification_email: agent.notification_email || "",
         description: agent.description || "",
-        emotion_tone: agent.emotion_tone || "professional"
+        emotion_tone: agent.emotion_tone || "professional",
+        extraction_schema: Array.isArray(agent.extraction_schema) ? agent.extraction_schema : []
       });
 
       if (agent.id) {
@@ -159,7 +170,8 @@ export default function AgentConfigModal({
         transfer_number: "",
         notification_email: "",
         description: "",
-        emotion_tone: "professional"
+        emotion_tone: "professional",
+        extraction_schema: []
       });
       setVersions([]);
     }
@@ -636,6 +648,127 @@ export default function AgentConfigModal({
                   </div>
                 </div>
               )}
+              {/* Per-Agent Post-Call Lead Extraction Fields */}
+              <div className="p-4 rounded-2xl bg-gray-50 dark:bg-gray-850 border border-gray-200 dark:border-gray-800 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-gray-800 dark:text-gray-200">
+                      Post-Call Lead Extraction Fields (Saved to Lead CRM)
+                    </p>
+                    <p className="text-[11px] text-gray-500">
+                      Define custom fields the AI extracts after each call. Leave empty for default fields.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFormData((prev) => ({
+                          ...prev,
+                          extraction_schema: [
+                            { key: "patient_name", label: "Patient Name", description: "Full name of the patient or caller" },
+                            { key: "patient_location", label: "Patient Location", description: "Maharashtra with district and current area / Other state" },
+                            { key: "aadhaar_address", label: "Aadhaar Address", description: "Maharashtra / Other / Not asked" },
+                            { key: "ration_card_address", label: "Ration Card Address", description: "Maharashtra / Other / Not asked" },
+                            { key: "treatment_required", label: "Treatment Required", description: "Cancer / Surgery / Dialysis / General / Other" },
+                            { key: "previous_treatment", label: "Previous Treatment", description: "Yes / No" },
+                            { key: "opd_visit", label: "OPD Visit", description: "Interested / Not interested" },
+                            { key: "priority_category", label: "Priority Category", description: "Priority 1 (MH + both docs), Priority 2 (one doc), Priority 3 (neither), Priority 4 (non-MH), Priority 5 (Emergency), Priority 6 (General)" },
+                            { key: "lead_status", label: "Lead Status", description: "Qualified / Admin verification / Emergency" },
+                            { key: "followup_required", label: "Follow-up", description: "Required / Not required" }
+                          ]
+                        }))
+                      }
+                      className="px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-semibold"
+                    >
+                      Load Healthcare Preset
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFormData((prev) => ({
+                          ...prev,
+                          extraction_schema: [
+                            ...(prev.extraction_schema || []),
+                            { key: "", label: "", description: "" }
+                          ]
+                        }))
+                      }
+                      className="px-2.5 py-1.5 rounded-lg bg-gray-900 hover:bg-gray-800 dark:bg-white dark:hover:bg-gray-200 text-white dark:text-gray-900 text-[11px] font-semibold flex items-center gap-1"
+                    >
+                      <Plus className="w-3 h-3" />
+                      Add Field
+                    </button>
+                  </div>
+                </div>
+
+                {(formData.extraction_schema || []).length > 0 && (
+                  <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                    {(formData.extraction_schema || []).map((field, idx) => (
+                      <div
+                        key={idx}
+                        className="grid grid-cols-12 gap-2 items-center bg-white dark:bg-gray-800 p-2 rounded-xl border border-gray-200 dark:border-gray-700"
+                      >
+                        <input
+                          type="text"
+                          value={field.key}
+                          onChange={(e) => {
+                            const val = e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_");
+                            setFormData((prev) => {
+                              const next = [...(prev.extraction_schema || [])];
+                              next[idx] = { ...next[idx], key: val };
+                              return { ...prev, extraction_schema: next };
+                            });
+                          }}
+                          placeholder="field_key"
+                          className="col-span-3 px-2.5 py-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 text-xs font-mono"
+                        />
+                        <input
+                          type="text"
+                          value={field.label}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setFormData((prev) => {
+                              const next = [...(prev.extraction_schema || [])];
+                              next[idx] = { ...next[idx], label: val };
+                              return { ...prev, extraction_schema: next };
+                            });
+                          }}
+                          placeholder="Display Label"
+                          className="col-span-3 px-2.5 py-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={field.description}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setFormData((prev) => {
+                              const next = [...(prev.extraction_schema || [])];
+                              next[idx] = { ...next[idx], description: val };
+                              return { ...prev, extraction_schema: next };
+                            });
+                          }}
+                          placeholder="What AI should extract (e.g. Maharashtra / Other)"
+                          className="col-span-5 px-2.5 py-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFormData((prev) => ({
+                              ...prev,
+                              extraction_schema: (prev.extraction_schema || []).filter((_, i) => i !== idx)
+                            }))
+                          }
+                          className="col-span-1 flex items-center justify-center p-1.5 text-gray-400 hover:text-red-500"
+                          title="Remove field"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 

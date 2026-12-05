@@ -186,7 +186,7 @@ export default function Sidebar() {
       name: 'Lead CRM',
       href: '/leads',
       icon: Users,
-      visible: !isVoiceOnly
+      visible: true
     },
     {
       name: 'Products',

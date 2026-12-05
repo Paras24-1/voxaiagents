@@ -230,27 +230,8 @@ function processSystemPrompt(systemPromptText, leadContext) {
       "transfer your call to a sales representative from our team"
     );
     
-    const openingRegex = /CALL OPENING[\s\S]*?CONVERSATION FLOW:/i;
-    if (openingRegex.test(processedPrompt)) {
-      const inboundOpening = `CALL OPENING (use this EXACTLY on call connect):
-
-Hindi:
-"नमस्ते! Shree Mahalaxmi Enterprises, Pune में आपका स्वागत है। मैं आपकी क्या सहायता कर सकता/सकती हूँ?"
-
-Marathi:
-"नमस्ते! श्री महालक्ष्मी एंटरप्राइजेस, पुणे मध्ये आपले स्वागत आहे. मी आपली काय मदत करू शकतो/शकते?"
-
-English:
-"Hello! Welcome to Shree Mahalaxmi Enterprises, Pune. How can I help you today?"
-
-
-CONVERSATION FLOW:`;
-      processedPrompt = processedPrompt.replace(openingRegex, inboundOpening);
-    }
     processedPrompt = processedPrompt.replace(/\{\{\s*lead_name\s*\}\}/gi, 'सर/मैम');
-    processedPrompt = processedPrompt.replace(/\{\{\s*assigned_employee_name\s*\}\}/gi, 'हमारे सेल्स प्रतिनिधि');
-    processedPrompt = processedPrompt.replace(/\{\{\s*machine_interest\s*\}\}/gi, 'मशीन');
-    processedPrompt = processedPrompt.replace(/\{\{\s*budget\s*\}\}/gi, 'बजट');
+    processedPrompt = processedPrompt.replace(/\{\{\s*assigned_employee_name\s*\}\}/gi, 'हमारे प्रतिनिधि');
     processedPrompt = processedPrompt.replace(/\{\{\s*([a-zA-Z0-9_-]+)\s*\}\}/g, '');
     return processedPrompt;
   }
@@ -1895,7 +1876,8 @@ app.post('/api/calls/trigger', async (req, res) => {
 });
 
 // Extract structured lead details from the conversation transcript using Gemini Flash
-async function extractLeadDetailsFromTranscript(transcriptText, apiKeys) {
+// Uses per-agent extraction_schema when configured, or falls back to generic fields.
+async function extractLeadDetailsFromTranscript(transcriptText, apiKeys, agentConfig = null) {
   if (!transcriptText || !apiKeys || apiKeys.length === 0) {
     return {};
   }
@@ -1903,24 +1885,42 @@ async function extractLeadDetailsFromTranscript(transcriptText, apiKeys) {
   const apiKey = apiKeys[0];
   const url = `https://generativelanguage.googleapis.com/v1/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
 
+  const customFields = Array.isArray(agentConfig?.extraction_schema)
+    ? agentConfig.extraction_schema.filter((f) => f && f.key && f.key.trim())
+    : [];
+
+  let fieldsSpec = '';
+  if (customFields.length > 0) {
+    fieldsSpec = customFields
+      .map((f) => `- ${f.key.trim()}: ${f.description || f.label || f.key}`)
+      .join('\n');
+    if (!customFields.some((f) => f.key === 'is_voicemail')) {
+      fieldsSpec += '\n- is_voicemail: boolean (true/false) indicating if the call was answered by an automated voicemail greeting, carrier operator recording, or answering machine instead of a real person.';
+    }
+    if (!customFields.some((f) => f.key === 'notes')) {
+      fieldsSpec += '\n- notes: Any other relevant summary details mentioned.';
+    }
+  } else {
+    fieldsSpec = `- name: Full name of the caller/lead if mentioned
+- location: City/district/state of the caller if mentioned
+- requirement: Primary requirement, service, or enquiry discussed
+- language: The language preferred (e.g. "Hindi", "English", "Marathi")
+- interested: boolean (true/false) indicating if they are interested or want a follow-up
+- is_voicemail: boolean (true/false) indicating if the call was answered by an automated voicemail greeting, carrier operator recording, or answering machine instead of a real person.
+- notes: Any other relevant details mentioned.`;
+  }
+
   const prompt = `
-You are an expert lead analyst. Analyze the following phone call conversation transcript between an AI voice assistant and a customer.
-Extract key structured details about the customer (lead) in JSON format.
+You are an expert lead analyst. Analyze the following phone call conversation transcript between an AI voice assistant and a caller.
+Extract key structured details about the caller (lead) in JSON format.
 
 Transcript:
 """
 ${transcriptText}
 """
 
-Extract the following fields if mentioned:
-- budget: The budget mentioned by the lead (e.g. "10 Lakhs")
-- location: The location/city of the lead (e.g. "Rohtak")
-- machine_interest: The type of machine or plant the lead wants (e.g. "Water Bottle Plant")
-- language: The language preferred (e.g. "Hindi")
-- interested: boolean (true/false) indicating if they are interested in the services/proposals discussed (like building a website).
-- business_category: The industry/domain of the user's business (e.g. Garments, E-commerce, Restaurant, Gym, Real Estate).
-- is_voicemail: boolean (true/false) indicating if the call was answered by an automated voicemail greeting, carrier operator recording, or answering machine instead of a real person.
-- notes: Any other relevant details mentioned.
+Extract the following fields if mentioned (use null if not mentioned):
+${fieldsSpec}
 
 Response MUST be a valid JSON object matching this schema. You may wrap it in a markdown code block (e.g. \`\`\`json ... \`\`\`) or return it as raw text.
   `;
@@ -1956,6 +1956,87 @@ Response MUST be a valid JSON object matching this schema. You may wrap it in a 
   }
 
   return {};
+}
+
+// Upsert voice call lead into universal public.leads CRM table
+async function syncVoiceLeadToCrm(agentConfig, customerPhone, displayLeadDetails, callDuration, finalStatus) {
+  const targetDb = crmSupabase || supabase;
+  if (!targetDb || !agentConfig?.organization_id || !customerPhone) return;
+  const cleanDigits = String(customerPhone).replace(/\D/g, '');
+  if (cleanDigits.length < 7) return;
+  const last10 = cleanDigits.slice(-10);
+
+  try {
+    // Resolve main CRM org_id (handles both direct org_id and legacy voice_org_id mapping)
+    let crmOrgId = agentConfig.organization_id;
+    const { data: orgRow } = await targetDb
+      .from('organizations')
+      .select('id')
+      .or(`id.eq.${agentConfig.organization_id},voice_org_id.eq.${agentConfig.organization_id}`)
+      .limit(1)
+      .maybeSingle();
+    if (orgRow?.id) {
+      crmOrgId = orgRow.id;
+    }
+
+    const extractedName =
+      displayLeadDetails?.patient_name ||
+      displayLeadDetails?.name ||
+      displayLeadDetails?.full_name ||
+      null;
+
+    const voiceMeta = {
+      ...displayLeadDetails,
+      channel: 'voice',
+      source: 'voice_call',
+      agent_name: agentConfig.name || 'Voice Agent',
+      last_call_duration: callDuration,
+      last_call_status: finalStatus,
+      last_call_at: new Date().toISOString()
+    };
+
+    const { data: existingLead } = await targetDb
+      .from('leads')
+      .select('id, name, notes, metadata')
+      .eq('org_id', crmOrgId)
+      .ilike('phone_number', `%${last10}`)
+      .or('is_deleted.is.null,is_deleted.eq.false')
+      .limit(1)
+      .maybeSingle();
+
+    if (existingLead) {
+      const existingMeta = typeof existingLead.metadata === 'object' && existingLead.metadata ? existingLead.metadata : {};
+      await targetDb
+        .from('leads')
+        .update({
+          ...(extractedName && !existingLead.name ? { name: extractedName } : {}),
+          ...(displayLeadDetails?.notes && !existingLead.notes ? { notes: displayLeadDetails.notes } : {}),
+          metadata: { ...existingMeta, ...voiceMeta },
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', existingLead.id);
+      console.log(`[Lead CRM] Updated existing lead ${existingLead.id} for ${last10}`);
+    } else {
+      const { error: insertErr } = await targetDb
+        .from('leads')
+        .insert({
+          org_id: crmOrgId,
+          phone_number: cleanDigits,
+          name: extractedName,
+          stage: 'new',
+          source: 'voice_call',
+          notes: displayLeadDetails?.notes || null,
+          metadata: voiceMeta
+        });
+      if (insertErr) {
+        console.error('[Lead CRM] Error inserting voice lead:', insertErr.message);
+      } else {
+        console.log(`[Lead CRM] Inserted new voice lead for ${cleanDigits} in org ${crmOrgId}`);
+      }
+    }
+  } catch (err) {
+    console.error('[Lead CRM] Failed to sync voice lead:', err.message);
+  }
 }
 
 // Sync call logs dynamically to Google Sheets webhook URL if configured
@@ -3321,7 +3402,7 @@ wss.on('connection', async (ws, request) => {
         if (transcriptString) {
           console.log('[Gemini Extractor] Extracting lead and voicemail status from transcript...');
           try {
-            const extracted = await extractLeadDetailsFromTranscript(transcriptString, GEMINI_API_KEYS);
+            const extracted = await extractLeadDetailsFromTranscript(transcriptString, GEMINI_API_KEYS, agentConfig);
             if (extracted && Object.keys(extracted).length > 0) {
               console.log('[Gemini Extractor] Extracted details:', JSON.stringify(extracted));
               mergedLeadDetails = { ...extracted, ...mergedLeadDetails }; // preserve live tool-call overrides if any
@@ -3371,6 +3452,11 @@ wss.on('connection', async (ws, request) => {
           console.error('[Supabase] Error writing call log:', error.message);
         } else {
           console.log('[Supabase] Call log transaction written successfully.');
+
+          // Sync voice call lead into universal public.leads CRM
+          syncVoiceLeadToCrm(agentConfig, customerPhone, displayLeadDetails, callDuration, finalStatus).catch(crmErr => {
+            console.error('[Lead CRM] Async sync error:', crmErr.message);
+          });
 
           // Trigger Google Sheets Webhook Sync
           triggerGoogleSheetsSync(agentConfig.organization_id, {

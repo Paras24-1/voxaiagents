@@ -82,7 +82,8 @@ export async function POST(req: NextRequest) {
       notification_email = '',
       avatar_url = null,
       description = null,
-      emotion_tone = 'professional'
+      emotion_tone = 'professional',
+      extraction_schema = []
     } = body
 
     if (!name || !name.trim()) {
@@ -110,6 +111,7 @@ export async function POST(req: NextRequest) {
       avatar_url,
       description,
       emotion_tone,
+      extraction_schema: Array.isArray(extraction_schema) ? extraction_schema : [],
       updated_at: new Date().toISOString()
     }
 
