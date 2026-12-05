@@ -161,21 +161,20 @@ export async function getOrgId(req: Request): Promise<string | null> {
   return profile?.orgId || null
 }
 
-const voiceSupabaseUrl = process.env.NEXT_PUBLIC_VOICE_SUPABASE_URL
-const voiceSupabaseAnonKey = process.env.NEXT_PUBLIC_VOICE_SUPABASE_ANON_KEY
-const voiceSupabaseServiceKey = process.env.VOICE_SUPABASE_SERVICE_ROLE_KEY || voiceSupabaseAnonKey
+// Helper: resolve the organization ID used for voice tables (uses voice_org_id if mapped, otherwise orgId)
+export async function resolveVoiceOrgId(orgId: string): Promise<string> {
+  try {
+    const { data } = await supabaseAdmin
+      .from('organizations')
+      .select('voice_org_id')
+      .eq('id', orgId)
+      .maybeSingle()
+    return data?.voice_org_id || orgId
+  } catch {
+    return orgId
+  }
+}
 
-export const supabaseVoice = voiceSupabaseUrl && voiceSupabaseAnonKey
-  ? createClient(voiceSupabaseUrl, voiceSupabaseAnonKey, {
-      realtime: { params: { eventsPerSecond: 2 } },
-    })
-  : null
-
-export const supabaseVoiceAdmin = voiceSupabaseUrl && voiceSupabaseServiceKey
-  ? createClient(voiceSupabaseUrl, voiceSupabaseServiceKey, {
-      auth: {
-        persistSession: false,
-        autoRefreshToken: false,
-      }
-    })
-  : null
+// Unified single-project setup: voice tables live in the main Supabase project
+export const supabaseVoice = supabase
+export const supabaseVoiceAdmin = supabaseAdmin

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { supabaseVoiceAdmin } from '@/lib/supabase'
+import { supabaseAdmin } from '@/lib/supabase'
 
 const VOBIZ_AUTH_ID = 'MA_937EKWJ9'
 const VOBIZ_AUTH_TOKEN = 'rxkkt1fCSffzmiXybX0aN3BoD229NrKuSLa10IXQ3qGIhCW6PtigpByD6kmZZAoh'
@@ -27,20 +27,15 @@ export async function POST(req: NextRequest) {
     const callUuid = body.call_uuid
     const recordUrl = body.record_url || body.recording_url
 
-    if (callUuid && recordUrl && supabaseVoiceAdmin) {
+    if (callUuid && recordUrl) {
       console.log(`[API/Voice/Vobiz/Callback] Recording callback for call ${callUuid}: ${recordUrl}`)
-      const { error } = await supabaseVoiceAdmin
+      const { error } = await supabaseAdmin
         .from('call_logs')
         .update({ recording_url: recordUrl })
         .eq('call_sid', callUuid)
       if (error) console.error('[API/Voice/Vobiz/Callback] DB update error:', error.message)
       else console.log('[API/Voice/Vobiz/Callback] ✅ recording_url saved')
       return new NextResponse('OK', { status: 200 })
-    }
-
-    // Otherwise do a full sync: fetch all Vobiz recordings and patch missing ones
-    if (!supabaseVoiceAdmin) {
-      return NextResponse.json({ error: 'Voice service not configured' }, { status: 501 })
     }
 
     // 1. Fetch all recordings from Vobiz
@@ -74,7 +69,7 @@ export async function POST(req: NextRequest) {
     let from = 0
     const pageSize = 1000
     while (true) {
-      const { data } = await supabaseVoiceAdmin
+      const { data } = await supabaseAdmin
         .from('call_logs')
         .select('id, call_sid')
         .is('recording_url', null)
@@ -91,7 +86,7 @@ export async function POST(req: NextRequest) {
     for (const log of allLogs) {
       const url = uuidToUrl[log.call_sid]
       if (url) {
-        await supabaseVoiceAdmin
+        await supabaseAdmin
           .from('call_logs')
           .update({ recording_url: url })
           .eq('id', log.id)

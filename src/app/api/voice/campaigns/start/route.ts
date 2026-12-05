@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { supabaseVoiceAdmin, supabaseAdmin, getOrgId } from '@/lib/supabase'
+import { supabaseAdmin, getOrgId, resolveVoiceOrgId } from '@/lib/supabase'
 
 // n8n campaign trigger webhook — handles pacing, batching (2 at a time), wallet checks, and completion
 const N8N_CAMPAIGN_WEBHOOK = 'https://resplendent-rejoicing-production-4b92.up.railway.app/webhook/trigger-voice-campaign'
@@ -9,30 +9,16 @@ export async function POST(req: NextRequest) {
     const orgId = await getOrgId(req)
     if (!orgId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-    if (!supabaseVoiceAdmin) {
-      return NextResponse.json({ error: 'Voice service is not configured' }, { status: 501 })
-    }
-
     const { campaignId } = await req.json()
     if (!campaignId) {
       return NextResponse.json({ error: 'Missing required parameter: campaignId' }, { status: 400 })
     }
 
-    // Get voice_org_id linked to this dashboard org
-    const { data: orgData, error: orgError } = await supabaseAdmin
-      .from('organizations')
-      .select('voice_org_id')
-      .eq('id', orgId)
-      .single()
-
-    if (orgError || !orgData?.voice_org_id) {
-      return NextResponse.json({ error: 'Voice service is not linked for this organization' }, { status: 404 })
-    }
-    const voiceOrgId = orgData.voice_org_id
+    const voiceOrgId = await resolveVoiceOrgId(orgId)
 
     // Verify campaign belongs to this org
-    const { data: campaign, error: campError } = await supabaseVoiceAdmin
-      .from('campaigns')
+    const { data: campaign, error: campError } = await supabaseAdmin
+      .from('voice_campaigns')
       .select('id, name, agent_id, status')
       .eq('id', campaignId)
       .eq('organization_id', voiceOrgId)
@@ -43,7 +29,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Fetch all pending contacts for this campaign
-    const { data: contacts, error: contactsError } = await supabaseVoiceAdmin
+    const { data: contacts, error: contactsError } = await supabaseAdmin
       .from('campaign_contacts')
       .select('id, phone_number, name')
       .eq('campaign_id', campaignId)
@@ -56,8 +42,8 @@ export async function POST(req: NextRequest) {
     }
 
     // Mark campaign as running
-    await supabaseVoiceAdmin
-      .from('campaigns')
+    await supabaseAdmin
+      .from('voice_campaigns')
       .update({ status: 'running' })
       .eq('id', campaignId)
 
@@ -82,8 +68,8 @@ export async function POST(req: NextRequest) {
       const errText = await n8nResponse.text().catch(() => '')
       console.error(`[API/Voice/Campaigns/Start] n8n webhook error ${n8nResponse.status}: ${errText}`)
       // Revert status back to draft on failure
-      await supabaseVoiceAdmin
-        .from('campaigns')
+      await supabaseAdmin
+        .from('voice_campaigns')
         .update({ status: 'draft' })
         .eq('id', campaignId)
       return NextResponse.json(

@@ -46,7 +46,7 @@ function formatTransferNumber(number, defaultCallerId = '') {
   let cleaned = number.replace(/[^\d+]/g, '');
   if (cleaned.length === 10 && !cleaned.startsWith('+')) {
     let countryCode = '+91'; // Default country code
-    const callerSource = defaultCallerId || process.env.VOBIZ_CALLER_ID || '';
+    const callerSource = defaultCallerId || process.env.PLIVO_CALLER_ID || process.env.VOBIZ_CALLER_ID || '';
     if (callerSource) {
       const cleanedCaller = callerSource.replace(/[^\d+]/g, '');
       if (cleanedCaller.startsWith('+')) {
@@ -99,9 +99,9 @@ function isDummyPhoneNumber(phone) {
   return false;
 }
 
-// CRM Database Client Initialization (points to WhatsApp Dashboard database)
-const crmSupabaseUrl = process.env.CRM_SUPABASE_URL;
-const crmSupabaseServiceKey = process.env.CRM_SUPABASE_SERVICE_ROLE_KEY;
+// CRM Database Client Initialization (defaults to unified single-project Supabase if CRM_* vars are omitted)
+const crmSupabaseUrl = process.env.CRM_SUPABASE_URL || supabaseUrl;
+const crmSupabaseServiceKey = process.env.CRM_SUPABASE_SERVICE_ROLE_KEY || supabaseServiceKey;
 let crmSupabase = null;
 
 if (crmSupabaseUrl && crmSupabaseServiceKey) {
@@ -337,7 +337,7 @@ async function initiateVobizCall(contact, agentId) {
   if (supabase && resolvedOrgId) {
     try {
       const { data: orgData } = await supabase
-        .from('organizations')
+        .from('voice_organizations')
         .select('wallet_balance')
         .eq('id', resolvedOrgId)
         .maybeSingle();
@@ -411,6 +411,159 @@ async function initiateVobizCall(contact, agentId) {
   return { simulated: false, callSid: data.call_sid || data.id || data.CallUUID || data.call_uuid || data.request_uuid || data.RequestUUID };
 }
 
+// Plivo Basic Auth helper
+function getPlivoAuthHeader(authId, authToken) {
+  return 'Basic ' + Buffer.from(`${authId}:${authToken}`).toString('base64');
+}
+
+// Programmatic call recording trigger via Plivo API
+async function startPlivoRecording(callUuid, reqHost) {
+  const authId = process.env.PLIVO_AUTH_ID;
+  const authToken = process.env.PLIVO_AUTH_TOKEN;
+  addCallDebugLog(callUuid, `startPlivoRecording invoked. authId exists: ${!!authId}, authToken exists: ${!!authToken}`);
+  if (!authId || !authToken || !callUuid) return;
+
+  const host = reqHost || process.env.PUBLIC_URL || process.env.NEXT_PUBLIC_APP_URL || 'https://voice-aura-production.up.railway.app';
+  const baseHost = host.startsWith('http') ? host : `https://${host}`;
+  const callbackUrl = `${baseHost}/api/plivo/events?action=record`;
+  const url = `https://api.plivo.com/v1/Account/${authId}/Call/${callUuid}/Record/`;
+  addCallDebugLog(callUuid, `Requesting Plivo API: POST ${url} with callback: ${callbackUrl}`);
+
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': getPlivoAuthHeader(authId, authToken)
+      },
+      body: JSON.stringify({
+        file_format: 'mp3',
+        time_limit: 1800,
+        callback_url: callbackUrl,
+        callback_method: 'POST'
+      })
+    });
+    const status = response.status;
+    const txt = await response.text();
+    addCallDebugLog(callUuid, `Plivo Record API Status: ${status}, Body: ${txt}`);
+  } catch (err) {
+    addCallDebugLog(callUuid, `Plivo Record API Error: ${err.message}`);
+  }
+}
+
+// Plivo Outbound dialer integration
+async function initiatePlivoCall(contact, agentId) {
+  const authId = process.env.PLIVO_AUTH_ID;
+  const authToken = process.env.PLIVO_AUTH_TOKEN;
+  let callerId = process.env.PLIVO_CALLER_ID || process.env.VOBIZ_CALLER_ID;
+  let resolvedOrgId = null;
+
+  if (supabase && agentId && agentId !== 'default' && agentId !== 'new') {
+    try {
+      const { data } = await supabase
+        .from('agents')
+        .select('telephone_number, organization_id')
+        .eq('id', agentId)
+        .maybeSingle();
+
+      if (data) {
+        if (data.telephone_number) {
+          callerId = data.telephone_number;
+          console.log(`[Plivo] Using agent-specific caller ID: ${callerId} for agent ${agentId}`);
+        }
+        resolvedOrgId = data.organization_id;
+      }
+    } catch (dbErr) {
+      console.error('[Plivo] Error fetching agent config from Supabase:', dbErr);
+    }
+  }
+
+  if (supabase && resolvedOrgId) {
+    try {
+      const { data: orgData } = await supabase
+        .from('voice_organizations')
+        .select('wallet_balance')
+        .eq('id', resolvedOrgId)
+        .maybeSingle();
+
+      if (orgData && orgData.wallet_balance !== undefined && orgData.wallet_balance !== null) {
+        const balance = Number(orgData.wallet_balance) || 0;
+        if (balance <= 0) {
+          console.warn(`[Plivo Call Blocked] Insufficient wallet balance (₹${balance}) for Org ${resolvedOrgId}`);
+          throw new Error('Insufficient wallet balance');
+        }
+      }
+    } catch (balanceErr) {
+      console.error('[Plivo Call Check] Wallet verification error:', balanceErr.message);
+      if (balanceErr.message === 'Insufficient wallet balance') {
+        throw balanceErr;
+      }
+    }
+  }
+
+  if (!authId || !authToken || !callerId) {
+    console.log(`[Plivo] Missing credentials (PLIVO_AUTH_ID, PLIVO_AUTH_TOKEN, or callerId). Simulating call to ${contact.phone_number}`);
+    return { simulated: true };
+  }
+
+  const plivoUrl = `https://api.plivo.com/v1/Account/${authId}/Call/`;
+
+  let targetPhone = contact.phone_number || '';
+  let targetName = contact.name || '';
+
+  const phoneDigits = targetPhone.replace(/[^\d]/g, '');
+  const nameDigits = targetName.replace(/[^\d]/g, '');
+  if (phoneDigits.length < 7 && nameDigits.length >= 7) {
+    console.log(`[Plivo] Auto-recovery: Swapping fields for contact ${contact.id || 'direct'}.`);
+    targetPhone = contact.name;
+    targetName = contact.phone_number;
+  }
+
+  const cleanedTo = targetPhone.replace(/[^\d+]/g, '');
+  const cleanedFrom = callerId.replace(/[^\d+]/g, '');
+
+  const host = process.env.PUBLIC_URL || process.env.NEXT_PUBLIC_APP_URL || 'https://voice-aura-production.up.railway.app';
+  const answerUrl = `${host}/api/plivo/outbound-answer/${agentId}/${encodeURIComponent(cleanedTo)}${contact.id ? `/${contact.id}` : ''}`;
+
+  console.log(`[Plivo] Placing outbound call: from=${cleanedFrom}, to=${cleanedTo} (Contact Name: ${targetName})`);
+
+  const response = await fetch(plivoUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': getPlivoAuthHeader(authId, authToken)
+    },
+    body: JSON.stringify({
+      from: cleanedFrom,
+      to: cleanedTo,
+      answer_url: answerUrl,
+      answer_method: 'POST',
+      hangup_url: `${host}/api/plivo/events?contactId=${contact.id || 'direct'}&agentId=${agentId}`,
+      hangup_method: 'POST'
+    })
+  });
+
+  if (!response.ok) {
+    const errText = await response.text();
+    throw new Error(`Plivo API returned ${response.status}: ${errText}`);
+  }
+
+  const data = await response.json();
+  return { simulated: false, callSid: data.request_uuid || data.RequestUUID || data.call_uuid || data.CallUUID };
+}
+
+// Provider-agnostic outbound call dispatcher (prefers Plivo when configured)
+async function initiateOutboundCall(contact, agentId) {
+  const provider = (process.env.TELEPHONY_PROVIDER || '').toLowerCase();
+  if (provider === 'vobiz') {
+    return initiateVobizCall(contact, agentId);
+  }
+  if (provider === 'plivo' || (process.env.PLIVO_AUTH_ID && process.env.PLIVO_AUTH_TOKEN)) {
+    return initiatePlivoCall(contact, agentId);
+  }
+  return initiateVobizCall(contact, agentId);
+}
+
 // Campaign Background Queue Processor
 async function runCampaignQueue(campaignId) {
   if (activeCampaigns.has(campaignId)) {
@@ -424,7 +577,7 @@ async function runCampaignQueue(campaignId) {
   try {
     while (activeCampaigns.get(campaignId) === true) {
       const { data: campaign, error: campErr } = await supabase
-        .from('campaigns')
+        .from('voice_campaigns')
         .select('*')
         .eq('id', campaignId)
         .single();
@@ -452,7 +605,7 @@ async function runCampaignQueue(campaignId) {
       if (!contact) {
         console.log(`[Campaign] No more pending contacts for campaign ${campaignId}. Marking completed.`);
         await supabase
-          .from('campaigns')
+          .from('voice_campaigns')
           .update({ status: 'completed' })
           .eq('id', campaignId);
         break;
@@ -466,7 +619,7 @@ async function runCampaignQueue(campaignId) {
         .eq('id', contact.id);
 
       try {
-        const result = await initiateVobizCall(contact, campaign.agent_id);
+        const result = await initiateOutboundCall(contact, campaign.agent_id);
 
         if (result.simulated) {
           console.log(`[Campaign] Simulated dial started for ${contact.name}. Waiting for answer/simulation.`);
@@ -518,7 +671,7 @@ async function runCampaignQueue(campaignId) {
             // Fetch current wallet balance
             let currentWalletBalance = 0;
             const { data: orgData, error: orgErr } = await supabase
-              .from('organizations')
+              .from('voice_organizations')
               .select('wallet_balance')
               .eq('id', campaign.organization_id)
               .maybeSingle();
@@ -539,7 +692,7 @@ async function runCampaignQueue(campaignId) {
 
             // Update wallet balance in organizations table
             const { error: balanceUpdateErr } = await supabase
-              .from('organizations')
+              .from('voice_organizations')
               .update({ wallet_balance: newBalance })
               .eq('id', campaign.organization_id);
 
@@ -608,7 +761,7 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 app.use((req, res, next) => {
-  if (req.path.startsWith('/api/vobiz/')) {
+  if (req.path.startsWith('/api/vobiz/') || req.path.startsWith('/api/plivo/')) {
     globalWebhookTracker.push({
       timestamp: new Date().toISOString(),
       path: req.path,
@@ -674,7 +827,7 @@ app.all('/api/recordings/proxy', async (req, res) => {
 
       if (callLog && callLog.organization_id) {
         const { data: org } = await supabase
-          .from('organizations')
+          .from('voice_organizations')
           .select('vobiz_auth_id, vobiz_auth_token')
           .eq('id', callLog.organization_id)
           .limit(1)
@@ -801,7 +954,7 @@ app.post('/api/vobiz/incoming', async (req, res) => {
 
       if (agent && agent.organization_id) {
         const { data: org } = await supabase
-          .from('organizations')
+          .from('voice_organizations')
           .select('wallet_balance')
           .eq('id', agent.organization_id)
           .maybeSingle();
@@ -842,6 +995,229 @@ app.post('/api/vobiz/incoming', async (req, res) => {
   <Stream bidirectional="true" keepCallAlive="true" contentType="audio/x-l16;rate=8000">${protocol}://${host}/vobiz-stream/${agentId}?callUuid=${callUuid}&amp;customerPhone=${encodeURIComponent(fromNumber)}</Stream>
   <Hangup />
 </Response>`);
+});
+
+// ===================================================================
+// PLIVO TELEPHONY WEBHOOKS (Inbound, Outbound Answer, Transfer, Events)
+// ===================================================================
+
+// Plivo Inbound Answer XML
+app.post(['/api/plivo/incoming', '/api/plivo/incoming/:agentId'], async (req, res) => {
+  const agentId = req.params.agentId || req.query.agentId || 'default';
+  const callUuid = req.body.CallUUID || req.body.call_uuid || req.query.CallUUID || '';
+  const fromNumber = req.body.From || req.body.from || req.query.From || '';
+  console.log(`[Plivo] Incoming call received, agentId=${agentId}, CallUUID=${callUuid}, From=${fromNumber || '(unknown)'}`);
+
+  let hasBalance = true;
+  let balance = 0;
+  if (supabase && agentId && agentId !== 'default' && agentId !== 'new') {
+    try {
+      const { data: agent } = await supabase
+        .from('agents')
+        .select('organization_id')
+        .eq('id', agentId)
+        .maybeSingle();
+
+      if (agent && agent.organization_id) {
+        const { data: org } = await supabase
+          .from('voice_organizations')
+          .select('wallet_balance')
+          .eq('id', agent.organization_id)
+          .maybeSingle();
+
+        if (org && org.wallet_balance !== undefined && org.wallet_balance !== null) {
+          balance = Number(org.wallet_balance) || 0;
+          if (balance <= 0) hasBalance = false;
+        }
+      }
+    } catch (err) {
+      console.error('[Plivo Inbound Balance Check] Error:', err);
+    }
+  }
+
+  if (!hasBalance) {
+    console.log(`[Plivo Inbound] Blocking call for agent ${agentId}. Insufficient balance: ₹${balance}`);
+    res.type('text/xml');
+    return res.send(`<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Speak voice="WOMAN" language="en-US">Sorry, the account has insufficient balance to complete this call. Please recharge your wallet.</Speak>
+  <Hangup />
+</Response>`);
+  }
+
+  const host = req.headers.host;
+  const protocol = req.headers['x-forwarded-proto'] === 'https' ? 'wss' : 'ws';
+
+  if (callUuid) {
+    startPlivoRecording(callUuid, host);
+  }
+
+  res.type('text/xml');
+  res.send(`<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Stream bidirectional="true" keepCallAlive="true" contentType="audio/x-mulaw;rate=8000">${protocol}://${host}/plivo-stream/${agentId}?callUuid=${callUuid}&amp;customerPhone=${encodeURIComponent(fromNumber)}</Stream>
+  <Hangup />
+</Response>`);
+});
+
+// Plivo Outbound Answer XML
+app.post([
+  '/api/plivo/outbound-answer',
+  '/api/plivo/outbound-answer/:agentId/:customerPhone',
+  '/api/plivo/outbound-answer/:agentId/:customerPhone/:contactId'
+], async (req, res) => {
+  const agentId = req.params.agentId || req.query.agentId || '';
+  const contactId = req.params.contactId || req.query.contactId || '';
+
+  let hasBalance = true;
+  let balance = 0;
+  if (supabase && agentId && agentId !== 'default' && agentId !== 'new') {
+    try {
+      const { data: agent } = await supabase
+        .from('agents')
+        .select('organization_id')
+        .eq('id', agentId)
+        .maybeSingle();
+
+      if (agent && agent.organization_id) {
+        const { data: org } = await supabase
+          .from('voice_organizations')
+          .select('wallet_balance')
+          .eq('id', agent.organization_id)
+          .maybeSingle();
+
+        if (org && org.wallet_balance !== undefined && org.wallet_balance !== null) {
+          balance = Number(org.wallet_balance) || 0;
+          if (balance <= 0) hasBalance = false;
+        }
+      }
+    } catch (err) {
+      console.error('[Plivo Outbound Answer Balance Check] Error:', err);
+    }
+  }
+
+  if (!hasBalance) {
+    console.log(`[Plivo Outbound Answer] Blocking call bridge for agent ${agentId}. Insufficient balance: ₹${balance}`);
+    res.type('text/xml');
+    return res.send(`<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Speak voice="WOMAN" language="en-US">Sorry, the account has insufficient balance to complete this call. Please recharge your wallet.</Speak>
+  <Hangup />
+</Response>`);
+  }
+
+  let customerPhone = req.params.customerPhone || req.query.customerPhone || req.body.To || req.body.to || '';
+  if (!customerPhone) {
+    customerPhone = req.body.From || req.body.from || '';
+  }
+
+  const callUuid = req.body.CallUUID || req.body.call_uuid || req.query.CallUUID || '';
+  console.log(`[Plivo Webhook] Outbound call answered: contactId=${contactId}, agentId=${agentId}, CallUUID=${callUuid}, Customer=${customerPhone || 'N/A'}`);
+
+  if (supabase && contactId && contactId !== 'direct') {
+    try {
+      await supabase
+        .from('campaign_contacts')
+        .update({ status: 'answered', call_sid: callUuid })
+        .eq('id', contactId);
+    } catch (err) {
+      console.error('[Plivo Webhook] Error updating status:', err);
+    }
+  }
+
+  const host = req.headers.host;
+  const protocol = req.headers['x-forwarded-proto'] === 'https' ? 'wss' : 'ws';
+
+  let contextData = activeCallContexts.get(callUuid);
+  if (!contextData && customerPhone) {
+    const cleanPhone = customerPhone.replace(/[^\d]/g, '');
+    if (cleanPhone) {
+      const phoneKey = cleanPhone.slice(-10);
+      contextData = activeCallContextsByPhone.get(phoneKey);
+      if (contextData) {
+        activeCallContexts.set(callUuid, contextData);
+      }
+    }
+  }
+
+  let streamUrl = `${protocol}://${host}/plivo-stream/${agentId}/${contactId || 'direct'}?callUuid=${callUuid}&amp;customerPhone=${encodeURIComponent(customerPhone || '')}`;
+  if (contextData) {
+    streamUrl += `&amp;context=${encodeURIComponent(JSON.stringify(contextData))}`;
+  }
+
+  if (callUuid) {
+    startPlivoRecording(callUuid, host);
+  }
+
+  res.type('text/xml');
+  res.send(`<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Stream bidirectional="true" keepCallAlive="true" contentType="audio/x-mulaw;rate=8000">${streamUrl}</Stream>
+  <Hangup />
+</Response>`);
+});
+
+// Plivo Transfer Callback XML
+app.post('/api/plivo/transfer-callback', async (req, res) => {
+  const targetNumber = req.query.targetNumber || process.env.DEFAULT_HANDOVER_NUMBER || '';
+  const callerId = req.query.callerId || process.env.PLIVO_CALLER_ID || '';
+  const host = req.headers.host;
+  const protocol = req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
+  const actionUrl = `${protocol}://${host}/api/plivo/events?action=dial-ended`;
+
+  console.log(`[Plivo Transfer Webhook] Transferring call to: ${targetNumber}, callerId: ${callerId}`);
+
+  res.type('text/xml');
+  res.send(`<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Speak voice="WOMAN" language="en-US">Please hold while I connect you to a human agent.</Speak>
+  <Dial action="${actionUrl}" callerId="${callerId}">
+    <Number>${targetNumber}</Number>
+  </Dial>
+</Response>`);
+});
+
+// Plivo Events Webhook (Hangup, Recording, Dial-Ended)
+app.all('/api/plivo/events', async (req, res) => {
+  const params = { ...req.query, ...req.body };
+  const callUuid = params.CallUUID || params.call_uuid || params.DialALegUUID || '';
+  const contactId = params.contactId || '';
+  const recordingUrl = params.RecordUrl || params.RecordingUrl || params.recording_url || '';
+  const duration = Number(params.Duration || params.BillDuration || params.DialHangupDuration || 0);
+  const hangupCause = params.HangupCauseName || params.HangupCause || params.CallStatus || '';
+
+  console.log(`[Plivo Event] CallUUID=${callUuid}, contactId=${contactId}, duration=${duration}, cause=${hangupCause}, recordingUrl=${recordingUrl || 'none'}`);
+
+  if (recordingUrl && callUuid) {
+    pendingCallRecordings.set(callUuid, recordingUrl);
+  }
+
+  if (supabase && callUuid) {
+    try {
+      const { data: callLog } = await supabase
+        .from('call_logs')
+        .select('id, duration_seconds, recording_url')
+        .eq('call_sid', callUuid)
+        .maybeSingle();
+
+      if (callLog) {
+        const updatePayload = {};
+        if (duration > (callLog.duration_seconds || 0)) {
+          updatePayload.duration_seconds = duration;
+        }
+        if (recordingUrl && !callLog.recording_url) {
+          updatePayload.recording_url = recordingUrl;
+        }
+        if (Object.keys(updatePayload).length > 0) {
+          await supabase.from('call_logs').update(updatePayload).eq('id', callLog.id);
+        }
+      }
+    } catch (err) {
+      console.error('[Plivo Event] Error updating call_logs:', err.message);
+    }
+  }
+
+  res.status(200).send('OK');
 });
 
 // Basic Health Check Route
@@ -965,7 +1341,7 @@ app.post([
 
       if (agent && agent.organization_id) {
         const { data: org } = await supabase
-          .from('organizations')
+          .from('voice_organizations')
           .select('wallet_balance')
           .eq('id', agent.organization_id)
           .maybeSingle();
@@ -1176,7 +1552,7 @@ app.all('/api/vobiz/events', async (req, res) => {
             // Fetch current wallet balance
             let currentWalletBalance = 0;
             const { data: orgData, error: orgErr } = await supabase
-              .from('organizations')
+              .from('voice_organizations')
               .select('wallet_balance')
               .eq('id', callLog.organization_id)
               .maybeSingle();
@@ -1192,7 +1568,7 @@ app.all('/api/vobiz/events', async (req, res) => {
               const newBalance = Number((currentWalletBalance - additionalCost).toFixed(4));
               
               const { error: balanceUpdateErr } = await supabase
-                .from('organizations')
+                .from('voice_organizations')
                 .update({ wallet_balance: newBalance })
                 .eq('id', callLog.organization_id);
 
@@ -1336,7 +1712,7 @@ app.post('/api/campaigns/start', async (req, res) => {
   try {
     // Fetch campaign to get organization_id
     const { data: fetchCampaign, error: fetchErr } = await supabase
-      .from('campaigns')
+      .from('voice_campaigns')
       .select('organization_id')
       .eq('id', campaignId)
       .maybeSingle();
@@ -1347,7 +1723,7 @@ app.post('/api/campaigns/start', async (req, res) => {
 
     // Verify wallet balance
     const { data: orgData, error: orgErr } = await supabase
-      .from('organizations')
+      .from('voice_organizations')
       .select('wallet_balance')
       .eq('id', fetchCampaign.organization_id)
       .maybeSingle();
@@ -1360,7 +1736,7 @@ app.post('/api/campaigns/start', async (req, res) => {
     }
 
     const { data: campaign, error } = await supabase
-      .from('campaigns')
+      .from('voice_campaigns')
       .update({ status: 'running' })
       .eq('id', campaignId)
       .select()
@@ -1422,7 +1798,7 @@ app.post('/api/campaigns/pause', async (req, res) => {
 
   try {
     const { data: campaign, error } = await supabase
-      .from('campaigns')
+      .from('voice_campaigns')
       .update({ status: 'paused' })
       .eq('id', campaignId)
       .select()
@@ -1468,7 +1844,7 @@ app.post('/api/calls/trigger', async (req, res) => {
 
       if (contactData && contactData.campaign_id) {
         const { data: campaignData } = await supabase
-          .from('campaigns')
+          .from('voice_campaigns')
           .select('status')
           .eq('id', contactData.campaign_id)
           .maybeSingle();
@@ -1490,7 +1866,7 @@ app.post('/api/calls/trigger', async (req, res) => {
       name: name || 'Direct Call Lead'
     };
     
-    const result = await initiateVobizCall(contact, targetAgentId);
+    const result = await initiateOutboundCall(contact, targetAgentId);
     
     // Store custom lead context if provided
     const callUuid = result.callSid || 'simulated';
@@ -1587,7 +1963,7 @@ async function triggerGoogleSheetsSync(organizationId, callData) {
   if (!supabase || !organizationId) return;
   try {
     const { data: org } = await supabase
-      .from('organizations')
+      .from('voice_organizations')
       .select('google_sheets_webhook_url')
       .eq('id', organizationId)
       .maybeSingle();
@@ -1784,7 +2160,7 @@ server.on('upgrade', (request, socket, head) => {
   const url = new URL(request.url, `http://${request.headers.host}`);
   const pathname = url.pathname;
 
-  if (pathname === '/media-stream' || pathname === '/webRTC-stream' || pathname.startsWith('/vobiz-stream')) {
+  if (pathname === '/media-stream' || pathname === '/webRTC-stream' || pathname.startsWith('/vobiz-stream') || pathname.startsWith('/plivo-stream')) {
     wss.handleUpgrade(request, socket, head, (ws) => {
       wss.emit('connection', ws, request);
     });
@@ -1803,9 +2179,9 @@ wss.on('connection', async (ws, request) => {
   let callSid = url.searchParams.get('callSid') || url.searchParams.get('callUuid') || url.searchParams.get('amp;callUuid') || url.searchParams.get('amp;callSid');
   let customerPhone = url.searchParams.get('customerPhone') || url.searchParams.get('amp;customerPhone') || '';
 
-  // Handle path-based routing for Vobiz streams (e.g. /vobiz-stream/agentId/contactId)
-  if (pathname.startsWith('/vobiz-stream/')) {
-    const segments = pathname.split('/').filter(Boolean); // e.g. ['vobiz-stream', 'agent-uuid', 'contact-uuid']
+  // Handle path-based routing for Vobiz / Plivo streams (e.g. /plivo-stream/agentId/contactId)
+  if (pathname.startsWith('/vobiz-stream/') || pathname.startsWith('/plivo-stream/')) {
+    const segments = pathname.split('/').filter(Boolean); // e.g. ['plivo-stream', 'agent-uuid', 'contact-uuid']
     if (segments.length >= 2) {
       agentId = segments[1];
     }
@@ -2336,7 +2712,61 @@ wss.on('connection', async (ws, request) => {
                 
                 console.log(`[Vobiz Transfer] Call ${callSid} redirected successfully to ${targetNumber}`);
                 success = true;
-              } else if (pathname === '/webRTC-stream') {
+              } else if (pathname.startsWith('/plivo-stream')) {
+                const authId = process.env.PLIVO_AUTH_ID;
+                const authToken = process.env.PLIVO_AUTH_TOKEN;
+
+                if (!authId || !authToken) {
+                  throw new Error('Plivo credentials not configured');
+                }
+                if (!callSid || callSid === 'plivo-stream') {
+                  throw new Error('Valid Call UUID not available for Plivo transfer');
+                }
+
+                const protocol = request.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
+                const reqHost = request.headers.host;
+                let redirectUrl = `${protocol}://${reqHost}/api/plivo/transfer-callback?targetNumber=${encodeURIComponent(targetNumber)}`;
+                if (agentConfig && agentConfig.telephone_number) {
+                  redirectUrl += `&callerId=${encodeURIComponent(agentConfig.telephone_number)}`;
+                }
+                const plivoUrl = `https://api.plivo.com/v1/Account/${authId}/Call/${callSid}/`;
+
+                console.log(`[Plivo Transfer] Updating call ${callSid} with aleg_url=${redirectUrl}`);
+
+                const plivoResponse = await fetch(plivoUrl, {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': getPlivoAuthHeader(authId, authToken)
+                  },
+                  body: JSON.stringify({
+                    legs: 'aleg',
+                    aleg_url: redirectUrl,
+                    aleg_method: 'POST'
+                  })
+                });
+
+                if (!plivoResponse.ok) {
+                  const errText = await plivoResponse.text();
+                  throw new Error(`Plivo API returned ${plivoResponse.status}: ${errText}`);
+                }
+
+                console.log(`[Plivo Transfer] Call ${callSid} redirected successfully to ${targetNumber}`);
+                success = true;
+              } else if (pathname.startsWith('/plivo-stream')) {
+              // Plivo needs 8kHz mu-law — downsample Gemini's 24kHz PCM
+              const pcm24Buffer = Buffer.from(base64Audio, 'base64');
+              const mulawBuffer = pcm24ToMulaw(pcm24Buffer);
+              const plivoResponse = {
+                event: 'playAudio',
+                media: {
+                  contentType: 'audio/x-mulaw',
+                  sampleRate: 8000,
+                  payload: mulawBuffer.toString('base64')
+                }
+              };
+              ws.send(JSON.stringify(plivoResponse));
+            } else if (pathname === '/webRTC-stream') {
                 // WebRTC Simulator transfer
                 ws.send(JSON.stringify({
                   event: 'callTransferSimulated',
@@ -2576,7 +3006,7 @@ wss.on('connection', async (ws, request) => {
         console.log(`[Gemini] Barge-in detected (interrupted). Flushing outbound audio buffer for ${pathname}`);
         if (pathname === '/media-stream' && streamSid) {
           ws.send(JSON.stringify({ event: 'clear', streamSid }));
-        } else if (pathname.startsWith('/vobiz-stream') && streamSid) {
+        } else if ((pathname.startsWith('/vobiz-stream') || pathname.startsWith('/plivo-stream')) && streamSid) {
           ws.send(JSON.stringify({ event: 'clearAudio', streamId: streamSid }));
         } else if (pathname === '/webRTC-stream') {
           ws.send(JSON.stringify({ event: 'clear' }));
@@ -2614,6 +3044,19 @@ wss.on('connection', async (ws, request) => {
                 }
               };
               ws.send(JSON.stringify(vobizResponse));
+            } else if (pathname.startsWith('/plivo-stream')) {
+              // Plivo needs 8kHz mu-law — downsample Gemini's 24kHz PCM
+              const pcm24Buffer = Buffer.from(base64Audio, 'base64');
+              const mulawBuffer = pcm24ToMulaw(pcm24Buffer);
+              const plivoResponse = {
+                event: 'playAudio',
+                media: {
+                  contentType: 'audio/x-mulaw',
+                  sampleRate: 8000,
+                  payload: mulawBuffer.toString('base64')
+                }
+              };
+              ws.send(JSON.stringify(plivoResponse));
             } else if (pathname === '/webRTC-stream') {
               // Browser WebRTC: send raw Gemini 24kHz PCM — browser plays it natively
               ws.send(JSON.stringify({
@@ -2664,7 +3107,7 @@ wss.on('connection', async (ws, request) => {
     try {
       // Commented out high-frequency logging to prevent Railway rate limits and improve network latency
       // console.log(`[WebSocket] Message received on path ${pathname}:`, messageData.toString().substring(0, 150));
-      if (pathname === '/media-stream' || pathname.startsWith('/vobiz-stream')) {
+      if (pathname === '/media-stream' || pathname.startsWith('/vobiz-stream') || pathname.startsWith('/plivo-stream')) {
         const msg = JSON.parse(messageData.toString());
         
         if (!global.loggedConditionSampleCount || global.loggedConditionSampleCount < 5) {
@@ -2673,12 +3116,12 @@ wss.on('connection', async (ws, request) => {
         }
         
         if (msg.event === 'start') {
-          streamSid = msg.start?.streamSid || msg.start?.streamId || msg.streamId || 'vobiz-stream';
+          streamSid = msg.start?.streamSid || msg.start?.streamId || msg.streamId || (pathname.startsWith('/plivo-stream') ? 'plivo-stream' : 'vobiz-stream');
           global.vobizStartPayload = msg;
           console.log(`[Telephony] Call Media Stream Started. Payload:`, JSON.stringify(msg, null, 2));
           triggerGreeting();
         } else if (msg.event === 'media' && geminiWs.readyState === WebSocket.OPEN) {
-          if ((!streamSid || streamSid === 'vobiz-stream') && msg.streamId) {
+          if ((!streamSid || streamSid === 'vobiz-stream' || streamSid === 'plivo-stream') && msg.streamId) {
             streamSid = msg.streamId;
             triggerGreeting();
           }
@@ -2779,15 +3222,15 @@ wss.on('connection', async (ws, request) => {
         
         const transcriptString = transcript.map(t => `[${t.role.toUpperCase()}]: ${t.text}`).join('\n') || 'No voice transcripts captured.';
         
-        let fromPhone = pathname === '/media-stream' ? 'Twilio SIP' : (pathname.startsWith('/vobiz-stream') ? 'Vobiz VoiceXML' : 'WebRTC Widget Client');
+        let fromPhone = pathname === '/media-stream' ? 'Twilio SIP' : (pathname.startsWith('/plivo-stream') ? 'Plivo VoiceXML' : (pathname.startsWith('/vobiz-stream') ? 'Vobiz VoiceXML' : 'WebRTC Widget Client'));
         if (contactId && contactId !== 'direct') {
-          fromPhone = pathname.startsWith('/vobiz-stream') ? 'Vobiz Outbound' : 'WebRTC Outbound Simulator';
+          fromPhone = pathname.startsWith('/plivo-stream') ? 'Plivo Outbound' : (pathname.startsWith('/vobiz-stream') ? 'Vobiz Outbound' : 'WebRTC Outbound Simulator');
         }
 
         // Retrieve current wallet balance
         let currentWalletBalance = 0;
         const { data: orgData, error: orgErr } = await supabase
-          .from('organizations')
+          .from('voice_organizations')
           .select('wallet_balance')
           .eq('id', agentConfig.organization_id)
           .maybeSingle();
@@ -2808,7 +3251,7 @@ wss.on('connection', async (ws, request) => {
         
         // Update wallet balance in organizations table
         const { error: balanceUpdateErr } = await supabase
-          .from('organizations')
+          .from('voice_organizations')
           .update({ wallet_balance: newBalance })
           .eq('id', agentConfig.organization_id);
 
@@ -2821,10 +3264,10 @@ wss.on('connection', async (ws, request) => {
         let logFromPhone = fromPhone;
         let logToPhone = agentConfig.name;
         
-        if (fromPhone === 'Vobiz VoiceXML') {
-          logFromPhone = customerPhone || 'Vobiz VoiceXML';
-        } else if (fromPhone === 'Vobiz Outbound') {
-          logToPhone = customerPhone || 'Vobiz Outbound';
+        if (fromPhone === 'Vobiz VoiceXML' || fromPhone === 'Plivo VoiceXML') {
+          logFromPhone = customerPhone || fromPhone;
+        } else if (fromPhone === 'Vobiz Outbound' || fromPhone === 'Plivo Outbound') {
+          logToPhone = customerPhone || fromPhone;
         }
 
         const finalRecordingUrl = callSid ? (pendingCallRecordings.get(callSid) || null) : null;

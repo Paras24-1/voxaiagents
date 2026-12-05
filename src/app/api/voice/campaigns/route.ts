@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { supabaseVoiceAdmin, supabaseAdmin, getOrgId } from '@/lib/supabase'
+import { supabaseAdmin, getOrgId, resolveVoiceOrgId } from '@/lib/supabase'
 
 // GET: Retrieve all campaigns and calculate their stats
 export async function GET(req: NextRequest) {
@@ -7,28 +7,11 @@ export async function GET(req: NextRequest) {
     const orgId = await getOrgId(req)
     if (!orgId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-    if (!supabaseVoiceAdmin) {
-      return NextResponse.json({ error: 'Voice service is not configured' }, { status: 501 })
-    }
-
-    const voiceAdmin = supabaseVoiceAdmin!
-
-    // Retrieve the mapped Voice SaaS Organization ID from the main database
-    const { data: orgData, error: orgError } = await supabaseAdmin
-      .from('organizations')
-      .select('voice_org_id')
-      .eq('id', orgId)
-      .single()
-
-    if (orgError || !orgData?.voice_org_id) {
-      return NextResponse.json({ error: 'Voice service is not linked for this organization' }, { status: 404 })
-    }
-
-    const voiceOrgId = orgData.voice_org_id
+    const voiceOrgId = await resolveVoiceOrgId(orgId)
 
     // Fetch campaigns
-    const { data: campaignsData, error: campaignsError } = await voiceAdmin
-      .from('campaigns')
+    const { data: campaignsData, error: campaignsError } = await supabaseAdmin
+      .from('voice_campaigns')
       .select('*, agents(name)')
       .eq('organization_id', voiceOrgId)
       .order('created_at', { ascending: false })
@@ -40,12 +23,12 @@ export async function GET(req: NextRequest) {
       (campaignsData || [])
         .filter((camp) => !camp.name?.startsWith('Test Call - '))
         .map(async (camp) => {
-          const { count: total } = await voiceAdmin
+          const { count: total } = await supabaseAdmin
             .from('campaign_contacts')
             .select('*', { count: 'exact', head: true })
             .eq('campaign_id', camp.id)
 
-          const { count: completed } = await voiceAdmin
+          const { count: completed } = await supabaseAdmin
             .from('campaign_contacts')
             .select('*', { count: 'exact', head: true })
             .eq('campaign_id', camp.id)
@@ -72,27 +55,12 @@ export async function POST(req: NextRequest) {
     const orgId = await getOrgId(req)
     if (!orgId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-    if (!supabaseVoiceAdmin) {
-      return NextResponse.json({ error: 'Voice service is not configured' }, { status: 501 })
-    }
-
     const { name, agentId, contacts } = await req.json()
     if (!name || !agentId || !contacts || !Array.isArray(contacts)) {
       return NextResponse.json({ error: 'Missing required parameters: name, agentId, contacts' }, { status: 400 })
     }
 
-    // Retrieve the mapped Voice SaaS Organization ID
-    const { data: orgData, error: orgError } = await supabaseAdmin
-      .from('organizations')
-      .select('voice_org_id')
-      .eq('id', orgId)
-      .single()
-
-    if (orgError || !orgData?.voice_org_id) {
-      return NextResponse.json({ error: 'Voice service is not linked for this organization' }, { status: 404 })
-    }
-
-    const voiceOrgId = orgData.voice_org_id
+    const voiceOrgId = await resolveVoiceOrgId(orgId)
 
     // 1. Validate and Deduplicate within the CSV
     const validContactsMap = new Map()
@@ -136,9 +104,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'All contacts in this list are suppressed or opted out.' }, { status: 400 })
     }
 
-    // 3. Create the campaign in Voice SaaS DB (Account B)
-    const { data: campaign, error: campErr } = await supabaseVoiceAdmin
-      .from('campaigns')
+    // 3. Create the campaign in voice_campaigns
+    const { data: campaign, error: campErr } = await supabaseAdmin
+      .from('voice_campaigns')
       .insert({
         name,
         agent_id: agentId,
@@ -158,7 +126,7 @@ export async function POST(req: NextRequest) {
       status: 'pending'
     }))
 
-    const { error: contactsErr } = await supabaseVoiceAdmin
+    const { error: contactsErr } = await supabaseAdmin
       .from('campaign_contacts')
       .insert(contactsToInsert)
 
@@ -171,15 +139,11 @@ export async function POST(req: NextRequest) {
   }
 }
 
-// DELETE: Delete a campaign by ID securely (scoped to tenant voice_org_id)
+// DELETE: Delete a campaign by ID securely (scoped to tenant voiceOrgId)
 export async function DELETE(req: NextRequest) {
   try {
     const orgId = await getOrgId(req)
     if (!orgId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-
-    if (!supabaseVoiceAdmin) {
-      return NextResponse.json({ error: 'Voice service is not configured' }, { status: 501 })
-    }
 
     const { searchParams } = new URL(req.url)
     const campaignId = searchParams.get('id')
@@ -187,22 +151,11 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: 'Missing query parameter: id' }, { status: 400 })
     }
 
-    // Retrieve mapped voice_org_id
-    const { data: orgData, error: orgError } = await supabaseAdmin
-      .from('organizations')
-      .select('voice_org_id')
-      .eq('id', orgId)
-      .single()
-
-    if (orgError || !orgData?.voice_org_id) {
-      return NextResponse.json({ error: 'Voice service is not linked for this organization' }, { status: 404 })
-    }
-
-    const voiceOrgId = orgData.voice_org_id
+    const voiceOrgId = await resolveVoiceOrgId(orgId)
 
     // Delete campaign (scoped securely using organization_id)
-    const { data, error } = await supabaseVoiceAdmin
-      .from('campaigns')
+    const { data, error } = await supabaseAdmin
+      .from('voice_campaigns')
       .delete()
       .eq('id', campaignId)
       .eq('organization_id', voiceOrgId)

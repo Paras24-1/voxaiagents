@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { supabaseVoiceAdmin, supabaseAdmin, getOrgId } from '@/lib/supabase'
+import { supabaseAdmin, getOrgId, resolveVoiceOrgId } from '@/lib/supabase'
 import { cookies } from 'next/headers'
 
 function cleanPhone(p: string | null | undefined): string {
@@ -39,22 +39,12 @@ export async function GET(req: NextRequest) {
     }
 
     if (!orgId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    if (!supabaseVoiceAdmin) return NextResponse.json({ error: 'Voice service not configured' }, { status: 501 })
 
-    const { data: orgData, error: orgError } = await supabaseAdmin
-      .from('organizations')
-      .select('voice_org_id')
-      .eq('id', orgId)
-      .single()
-
-    if (orgError || !orgData?.voice_org_id) {
-      return NextResponse.json({ error: 'Voice service not linked' }, { status: 404 })
-    }
-    const voiceOrgId = orgData.voice_org_id
+    const voiceOrgId = await resolveVoiceOrgId(orgId)
 
     // Fetch all campaigns (excluding test calls)
-    const { data: campaigns, error: campErr } = await supabaseVoiceAdmin
-      .from('campaigns')
+    const { data: campaigns, error: campErr } = await supabaseAdmin
+      .from('voice_campaigns')
       .select('*, agents(name)')
       .eq('organization_id', voiceOrgId)
       .order('created_at', { ascending: false })
@@ -64,7 +54,7 @@ export async function GET(req: NextRequest) {
     const realCampaigns = (campaigns || []).filter(c => !c.name?.startsWith('Test Call - '))
 
     // Fetch all call logs for this organization to link recordings and costs
-    const { data: allLogs } = await supabaseVoiceAdmin
+    const { data: allLogs } = await supabaseAdmin
       .from('call_logs')
       .select('duration_seconds, cost, status, created_at, to_phone_number, recording_url, call_sid, call_uuid, lead_details')
       .eq('organization_id', voiceOrgId)
@@ -74,7 +64,7 @@ export async function GET(req: NextRequest) {
     // For each campaign, compute analytics directly from campaign_contacts
     const analytics = await Promise.all(
       realCampaigns.map(async (camp) => {
-        const { data: contacts } = await supabaseVoiceAdmin!
+        const { data: contacts } = await supabaseAdmin
           .from('campaign_contacts')
           .select('id, name, status, duration_seconds, phone_number, call_sid, created_at, updated_at')
           .eq('campaign_id', camp.id)

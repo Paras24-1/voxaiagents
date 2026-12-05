@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { supabaseVoiceAdmin, supabaseAdmin, getOrgId } from '@/lib/supabase'
+import { supabaseAdmin, getOrgId, resolveVoiceOrgId } from '@/lib/supabase'
 
 export async function GET(req: NextRequest) {
   console.log('[API/Voice/Stats] GET request received');
@@ -11,49 +11,23 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
 
-    if (!supabaseVoiceAdmin) {
-      console.warn('[API/Voice/Stats] Service not configured: supabaseVoiceAdmin is null');
-      return NextResponse.json({ error: 'Voice service is not configured' }, { status: 501 })
-    }
+    const voiceOrgId = await resolveVoiceOrgId(orgId)
 
-    // Retrieve the mapped Voice SaaS Organization ID and plan from the main database
-    let voiceOrgId: string | null = null
-    let plan = 'trial'
-
-    const { data: orgData, error: orgError } = await supabaseAdmin
-      .from('organizations')
-      .select('voice_org_id, plan')
-      .eq('id', orgId)
-      .single()
-
-    if (orgError) {
-      console.error('[API/Voice/Stats] Database error fetching organization:', orgError)
-      return NextResponse.json({ error: 'Voice service is not linked for this organization' }, { status: 404 })
-    }
-
-    voiceOrgId = orgData?.voice_org_id || null
-    plan = orgData?.plan || 'trial'
-
-    if (!voiceOrgId) {
-      console.warn('[API/Voice/Stats] voice_org_id is null/undefined in database for orgId:', orgId)
-      return NextResponse.json({ error: 'Voice service is not linked for this organization' }, { status: 404 })
-    }
-
-    // Retrieve the actual wallet balance from the Voice Supabase database (Account B)
+    // Retrieve the wallet balance from voice_organizations
     let voiceWalletCredits = 0.00
-    const { data: voiceOrgData, error: voiceOrgError } = await supabaseVoiceAdmin
-      .from('organizations')
+    const { data: voiceOrgData, error: voiceOrgError } = await supabaseAdmin
+      .from('voice_organizations')
       .select('wallet_balance')
       .eq('id', voiceOrgId)
-      .single()
+      .maybeSingle()
 
     if (voiceOrgError) {
-      console.warn('[API/Voice/Stats] Failed to fetch wallet balance from Voice Supabase:', voiceOrgError.message)
+      console.warn('[API/Voice/Stats] Failed to fetch wallet balance from voice_organizations:', voiceOrgError.message)
     } else {
       voiceWalletCredits = voiceOrgData?.wallet_balance ? Number(voiceOrgData.wallet_balance) : 0.00
     }
 
-    console.log('[API/Voice/Stats] Successfully mapped to voiceOrgId:', voiceOrgId, 'voice wallet balance:', voiceWalletCredits)
+    console.log('[API/Voice/Stats] Successfully resolved voiceOrgId:', voiceOrgId, 'voice wallet balance:', voiceWalletCredits)
 
     const { searchParams } = new URL(req.url)
     const timeRange = searchParams.get('timeRange') || '7d'
@@ -64,21 +38,21 @@ export async function GET(req: NextRequest) {
     const since = new Date(now.getTime() - daysBack * 24 * 60 * 60 * 1000).toISOString()
 
     // 1. Get EXACT total call count
-    const { count: exactTotalCalls, error: countError } = await supabaseVoiceAdmin
+    const { count: exactTotalCalls, error: countError } = await supabaseAdmin
       .from('call_logs')
       .select('*', { count: 'exact', head: true })
       .eq('organization_id', voiceOrgId)
       .gte('created_at', since)
 
     if (countError) {
-      console.error('[API/Voice/Stats] Error querying exact call logs count from Voice DB:', countError)
+      console.error('[API/Voice/Stats] Error querying exact call logs count:', countError)
       throw countError
     }
 
     console.log(`[API/Voice/Stats] Exact total calls count: ${exactTotalCalls} for voiceOrgId: ${voiceOrgId}`)
 
     // 2. Fetch all logs for duration and cost totals
-    const { data: allBilling, error: billingError } = await supabaseVoiceAdmin
+    const { data: allBilling, error: billingError } = await supabaseAdmin
       .from('call_logs')
       .select('duration_seconds, cost')
       .eq('organization_id', voiceOrgId)

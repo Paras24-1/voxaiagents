@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { supabaseAdmin, supabaseVoiceAdmin, getOrgId } from '@/lib/supabase'
+import { supabaseAdmin, getOrgId } from '@/lib/supabase'
 
 export async function GET(req: NextRequest) {
   try {
@@ -21,15 +21,6 @@ export async function GET(req: NextRequest) {
 
     if (!error && versions) {
       return NextResponse.json(versions)
-    }
-
-    if (supabaseVoiceAdmin) {
-      const { data: vVers } = await supabaseVoiceAdmin
-        .from('script_versions')
-        .select('*')
-        .eq('agent_id', agentId)
-        .order('version', { ascending: false })
-      if (vVers) return NextResponse.json(vVers)
     }
 
     return NextResponse.json([])

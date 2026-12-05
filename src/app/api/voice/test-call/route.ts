@@ -1,15 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { supabaseVoiceAdmin, supabaseAdmin, getOrgId } from '@/lib/supabase'
+import { supabaseAdmin, getOrgId, resolveVoiceOrgId } from '@/lib/supabase'
 
 export async function POST(req: NextRequest) {
   console.log('[API/Voice/TestCall] POST request received');
   try {
     const orgId = await getOrgId(req)
     if (!orgId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-
-    if (!supabaseVoiceAdmin) {
-      return NextResponse.json({ error: 'Voice service is not configured' }, { status: 501 })
-    }
 
     const { agentId, phoneNumber } = await req.json()
     if (!agentId || !phoneNumber) {
@@ -26,22 +22,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid phone number format' }, { status: 400 })
     }
 
-    // Retrieve mapped voice_org_id
-    const { data: orgData, error: orgError } = await supabaseAdmin
-      .from('organizations')
-      .select('voice_org_id')
-      .eq('id', orgId)
-      .single()
+    const voiceOrgId = await resolveVoiceOrgId(orgId)
 
-    if (orgError || !orgData?.voice_org_id) {
-      return NextResponse.json({ error: 'Voice service is not linked for this organization' }, { status: 404 })
-    }
-    const voiceOrgId = orgData.voice_org_id
-
-    // 1. Create a one-off test campaign in Voice SaaS DB (Account B)
+    // 1. Create a one-off test campaign in voice_campaigns
     // Status MUST be 'running' — the voice-aura dialer server rejects all other statuses
-    const { data: campaign, error: campErr } = await supabaseVoiceAdmin
-      .from('campaigns')
+    const { data: campaign, error: campErr } = await supabaseAdmin
+      .from('voice_campaigns')
       .insert({
         name: `Test Call - ${cleanPhone}`,
         agent_id: agentId,
@@ -54,7 +40,7 @@ export async function POST(req: NextRequest) {
     if (campErr) throw campErr
 
     // 2. Insert the test contact associated with this campaign
-    const { data: contact, error: contactsErr } = await supabaseVoiceAdmin
+    const { data: contact, error: contactsErr } = await supabaseAdmin
       .from('campaign_contacts')
       .insert({
         campaign_id: campaign.id,

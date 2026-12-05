@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { supabaseVoiceAdmin, supabaseAdmin, getOrgId } from '@/lib/supabase'
+import { supabaseAdmin, getOrgId } from '@/lib/supabase'
 
 // GET: Fetch all voice agents for the organization
 export async function GET(req: NextRequest) {
@@ -44,19 +44,6 @@ export async function GET(req: NextRequest) {
 
       if (mappedAgents && mappedAgents.length > 0) {
         return NextResponse.json(mappedAgents)
-      }
-
-      // Check Account B fallback if configured
-      if (supabaseVoiceAdmin) {
-        const { data: voiceAgents } = await supabaseVoiceAdmin
-          .from('agents')
-          .select('*')
-          .eq('organization_id', orgData.voice_org_id)
-          .order('created_at', { ascending: false })
-
-        if (voiceAgents && voiceAgents.length > 0) {
-          return NextResponse.json(voiceAgents)
-        }
       }
     }
 
@@ -133,28 +120,6 @@ export async function POST(req: NextRequest) {
       .select()
       .single()
 
-    // Fallback: If local table fails because migration hasn't run yet, save to Account B
-    if (saveErr && supabaseVoiceAdmin) {
-      console.warn('[API/voice/agents POST] Local agents table failed, trying voice DB:', saveErr.message)
-      const { data: orgData } = await supabaseAdmin
-        .from('organizations')
-        .select('voice_org_id')
-        .eq('id', orgId)
-        .maybeSingle()
-
-      if (orgData?.voice_org_id) {
-        const voicePayload = { ...payload, organization_id: orgData.voice_org_id }
-        const { data: vAgent, error: vErr } = await supabaseVoiceAdmin
-          .from('agents')
-          .upsert(voicePayload, { onConflict: 'id' })
-          .select()
-          .single()
-        if (vErr) throw vErr
-        newAgent = vAgent
-        saveErr = null
-      }
-    }
-
     if (saveErr) throw saveErr
 
     // 2. Track prompt version
@@ -200,26 +165,12 @@ export async function PUT(req: NextRequest) {
       updatePayload.voice_id = updates.voice_profile
     }
 
-    // Update in local Main DB
+    // Update in Main DB
     let query = supabaseAdmin.from('agents').update(updatePayload).eq('id', id)
     if (orgId) {
       query = query.eq('organization_id', orgId)
     }
     let { data: updatedAgent, error: updateErr } = await query.select().maybeSingle()
-
-    // Fallback to Account B if not found locally
-    if ((updateErr || !updatedAgent) && supabaseVoiceAdmin) {
-      const { data: vAgent, error: vErr } = await supabaseVoiceAdmin
-        .from('agents')
-        .update(updatePayload)
-        .eq('id', id)
-        .select()
-        .maybeSingle()
-      if (!vErr && vAgent) {
-        updatedAgent = vAgent
-        updateErr = null
-      }
-    }
 
     if (updateErr) throw updateErr
 
@@ -275,15 +226,6 @@ export async function DELETE(req: NextRequest) {
       delQuery = delQuery.eq('organization_id', orgId)
     }
     const { error: localDelErr } = await delQuery
-
-    // Also delete in Account B if present
-    if (supabaseVoiceAdmin) {
-      try {
-        await supabaseVoiceAdmin.from('agents').delete().eq('id', agentId)
-      } catch (e) {
-        // ignore fallback errors
-      }
-    }
 
     if (localDelErr) throw localDelErr
 
