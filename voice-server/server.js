@@ -2532,16 +2532,17 @@ wss.on('connection', async (ws, request) => {
     await dbLookupPromise;
     
     const parsedTemp = Number(agentConfig.temperature);
+    const silenceMs = Math.max(350, Math.min(1200, Number(agentConfig.silence_detection) || 500));
     const generationConfig = {
       responseModalities: ["AUDIO"],
       ...(Number.isFinite(parsedTemp) ? { temperature: Math.max(0, Math.min(2, parsedTemp)) } : {}),
+      thinkingConfig: {
+        thinkingLevel: "MINIMAL"
+      },
       speechConfig: {
         voiceConfig: {
           prebuiltVoiceConfig: {
-            // Per-tenant voice: set via agent settings dashboard (voice_profile column in agents table)
-            // Supported values: Aoede (female/bright), Kore (female/warm), Puck (male/playful),
-            //                   Charon (male/deep), Fenrir (male/bold)
-            voiceName: agentConfig.voice_profile || "Aoede"
+            voiceName: agentConfig.voice_profile || "Kore"
           }
         }
       }
@@ -2553,7 +2554,11 @@ wss.on('connection', async (ws, request) => {
         generationConfig,
         realtimeInputConfig: {
           automaticActivityDetection: {
-            disabled: false
+            disabled: false,
+            prefixPaddingMs: 100,
+            silenceDurationMs: silenceMs,
+            startOfSpeechSensitivity: "START_SENSITIVITY_HIGH",
+            endOfSpeechSensitivity: "END_SENSITIVITY_HIGH"
           },
           activityHandling: "START_OF_ACTIVITY_INTERRUPTS"
         },
