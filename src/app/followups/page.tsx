@@ -644,7 +644,7 @@ function FollowupsContent() {
                   <div className="flex items-center gap-1.5 pt-3 border-t border-gray-100 dark:border-gray-800 mt-2">
                     {/* Open Chat */}
                     <Link
-                      href={`/?conversation_id=${reminder.conversation_id}`}
+                      href={`/chats?conversation_id=${reminder.conversation_id}`}
                       className="flex-1 py-2 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-950 text-emerald-700 dark:text-emerald-400 rounded-xl text-[11px] font-semibold transition-colors flex items-center justify-center gap-1"
                       title="Open chat window"
                     >

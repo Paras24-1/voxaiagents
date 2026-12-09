@@ -37,6 +37,7 @@ function ChatsPageContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const phone = searchParams.get('phone')
+  const conversationId = searchParams.get('conversation_id')
 
   const { theme, setTheme } = useTheme()
   const dark = theme === 'dark'
@@ -95,41 +96,64 @@ function ChatsPageContent() {
 
   // Auto-focus selected lead's chat from URL query parameter
   useEffect(() => {
-    if (!org?.id || !phone) return
+    if (!org?.id || (!phone && !conversationId)) return
 
     const loadDirectConversation = async () => {
       try {
         const isStaff = profile?.role !== 'admin' && profile?.role !== 'owner'
-        const cleanP = phone.replace(/\D/g, '').slice(-10)
-        let query = supabase
-          .from('conversations')
-          .select('*')
-          .eq('org_id', org.id)
-          .ilike('phone_number', `%${cleanP}`)
-          .order('updated_at', { ascending: false })
 
-        if (isStaff && profile?.id) {
-          query = query.eq('assigned_to', profile.id)
+        if (conversationId) {
+          if (selected?.id === conversationId) return
+          let query = supabase
+            .from('conversations')
+            .select('*')
+            .eq('org_id', org.id)
+            .eq('id', conversationId)
+
+          if (isStaff && profile?.id) {
+            query = query.eq('assigned_to', profile.id)
+          }
+
+          const { data, error } = await query.maybeSingle()
+          if (error) throw error
+          if (data) {
+            handleSelect(data)
+            return
+          }
         }
 
-        const { data, error } = await query.limit(1).maybeSingle()
+        if (phone) {
+          const cleanP = phone.replace(/\D/g, '').slice(-10)
+          let query = supabase
+            .from('conversations')
+            .select('*')
+            .eq('org_id', org.id)
+            .ilike('phone_number', `%${cleanP}`)
+            .order('updated_at', { ascending: false })
 
-        if (error) throw error
-        if (data) {
-          // Only auto-select if we don't already have this phone number selected
-          // to prevent overwriting the specific conversation ID the user clicked
-          const currentCleanP = (selected?.phone_number || '').replace(/\D/g, '').slice(-10)
-          if (currentCleanP !== cleanP) {
-            handleSelect(data)
+          if (isStaff && profile?.id) {
+            query = query.eq('assigned_to', profile.id)
+          }
+
+          const { data, error } = await query.limit(1).maybeSingle()
+
+          if (error) throw error
+          if (data) {
+            // Only auto-select if we don't already have this phone number selected
+            // to prevent overwriting the specific conversation ID the user clicked
+            const currentCleanP = (selected?.phone_number || '').replace(/\D/g, '').slice(-10)
+            if (currentCleanP !== cleanP) {
+              handleSelect(data)
+            }
           }
         }
       } catch (err) {
-        console.error('Failed to auto-select conversation by phone:', err)
+        console.error('Failed to auto-select conversation:', err)
       }
     }
 
     loadDirectConversation()
-  }, [phone, org?.id, profile, handleSelect])
+  }, [phone, conversationId, org?.id, profile, handleSelect])
 
   const handleLeadUpdate = useCallback(
     (updates: Partial<Lead>) => {
