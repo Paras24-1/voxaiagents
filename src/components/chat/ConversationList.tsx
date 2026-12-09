@@ -71,6 +71,18 @@ const extractOsmoCategory = (conv: any): string => {
 export default function ConversationList({ selectedId, onSelect, onDelete }: Props) {
   const { stages } = useLeadStages()
   const [search, setSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
+
+  useEffect(() => {
+    if (!search.trim()) {
+      setDebouncedSearch('')
+      return
+    }
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search)
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [search])
   const [stage, setStage] = useState('')
   const [unread, setUnread] = useState(false)
   const [assignedFilter, setAssignedFilter] = useState<string>('all') // all, unassigned, assigned, or employee_id
@@ -195,7 +207,7 @@ export default function ConversationList({ selectedId, onSelect, onDelete }: Pro
   )
 
   const { conversations, loading, hasMore, loadingMore, totalCount, loadMore, refetch, markAsRead, markAllAsRead } = useConversations({ 
-    search, 
+    search: debouncedSearch, 
     stage, 
     unread,
     assignFilter: assignedFilter,

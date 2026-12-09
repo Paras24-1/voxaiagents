@@ -26,6 +26,8 @@ export function useConversations(filters: {
   const [orgId, setOrgId] = useState<string | null>(null)
   const tokenRef = useRef<string | null>(null)
   const selectedIdRef = useRef<string | null>(filters.selectedId || null)
+  const requestIdRef = useRef(0)
+  const abortControllerRef = useRef<AbortController | null>(null)
 
   // Persist read IDs/phones in sessionStorage so they survive page refresh
   const readIdsRef = useRef<Set<string>>((() => {
@@ -120,6 +122,11 @@ export function useConversations(filters: {
   }, [filters.selectedId, markAsRead, persistReadState])
 
   const fetchConversations = useCallback(async (showLoading = true) => {
+    abortControllerRef.current?.abort()
+    const controller = new AbortController()
+    abortControllerRef.current = controller
+    const reqId = ++requestIdRef.current
+
     if (showLoading) {
       setLoading(true)
       setHasMore(true)
@@ -145,60 +152,71 @@ export function useConversations(filters: {
     params.set('offset', '0')
     params.append('_t', Date.now().toString())
 
-    const res = await fetchWithAuth(`/api/conversations?${params.toString()}`, {
-      cache: 'no-store'
-    })
-    if (res.status === 401) {
-      setLoading(false)
-      return
-    }
-
-    const countHeader = res.headers.get('X-Total-Count')
-    if (countHeader) {
-      const parsedCount = parseInt(countHeader, 10)
-      if (!isNaN(parsedCount)) setTotalCount(parsedCount)
-    }
-
-    const data = await res.json()
-
-    if (Array.isArray(data)) {
-      if (data.length < 300) {
-        setHasMore(false)
-      } else {
-        setHasMore(true)
-      }
-      const normalized = data.map(c => {
-        const cleanP = (c.phone_number || '').replace(/\D/g, '').slice(-10)
-        const isRead = 
-          readIdsRef.current.has(c.id) || 
-          (cleanP && readPhonesRef.current.has(cleanP)) ||
-          (selectedIdRef.current && c.id === selectedIdRef.current)
-        
-        if (isRead) {
-          return { ...c, unread_count: 0 }
-        }
-        return c
+    try {
+      const res = await fetchWithAuth(`/api/conversations?${params.toString()}`, {
+        cache: 'no-store',
+        signal: controller.signal
       })
-      if (showLoading) {
-        setConversations(normalized)
-      } else {
-        setConversations(prev => {
-          // If within first page (<= 300 items), replace directly so new conversations appear at top immediately
-          if (prev.length <= 300) {
-            return normalized
-          }
-          const map = new Map(prev.map(c => [c.id, c]))
-          normalized.forEach(c => map.set(c.id, c))
-          return Array.from(map.values()).sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())
-        })
+      if (reqId !== requestIdRef.current) return
+      if (res.status === 401 || !res.ok) {
+        return
       }
-      if (data.length > 0 && data[0].org_id) setOrgId(data[0].org_id)
+
+      const countHeader = res.headers.get('X-Total-Count')
+      if (countHeader) {
+        const parsedCount = parseInt(countHeader, 10)
+        if (!isNaN(parsedCount)) setTotalCount(parsedCount)
+      }
+
+      const data = await res.json()
+      if (reqId !== requestIdRef.current) return
+
+      if (Array.isArray(data)) {
+        if (data.length < 300) {
+          setHasMore(false)
+        } else {
+          setHasMore(true)
+        }
+        const normalized = data.map(c => {
+          const cleanP = (c.phone_number || '').replace(/\D/g, '').slice(-10)
+          const isRead = 
+            readIdsRef.current.has(c.id) || 
+            (cleanP && readPhonesRef.current.has(cleanP)) ||
+            (selectedIdRef.current && c.id === selectedIdRef.current)
+          
+          if (isRead) {
+            return { ...c, unread_count: 0 }
+          }
+          return c
+        })
+        if (showLoading) {
+          setConversations(normalized)
+        } else {
+          setConversations(prev => {
+            // If within first page (<= 300 items), replace directly so new conversations appear at top immediately
+            if (prev.length <= 300) {
+              return normalized
+            }
+            const map = new Map(prev.map(c => [c.id, c]))
+            normalized.forEach(c => map.set(c.id, c))
+            return Array.from(map.values()).sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())
+          })
+        }
+        if (data.length > 0 && data[0].org_id) setOrgId(data[0].org_id)
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return
+      console.error('Failed to fetch conversations:', err)
+    } finally {
+      if (reqId === requestIdRef.current) {
+        setLoading(false)
+      }
     }
-    setLoading(false)
   }, [filters.search, filters.stage, filters.unread, filters.assignFilter, filters.category, filters.userId, filters.userRole])
 
   const loadMore = useCallback(async () => {
     if (loadingMore || !hasMore || loading) return
+    const reqId = requestIdRef.current
     setLoadingMore(true)
 
     const offset = conversations.length
@@ -231,6 +249,7 @@ export function useConversations(filters: {
         return
       }
       const data = await res.json()
+      if (reqId !== requestIdRef.current) return
       if (Array.isArray(data)) {
         if (data.length < 300) {
           setHasMore(false)
@@ -266,6 +285,9 @@ export function useConversations(filters: {
 
   useEffect(() => {
     fetchConversations()
+    return () => {
+      abortControllerRef.current?.abort()
+    }
   }, [fetchConversations])
 
   // Active polling + focus & visibility listeners to ensure conversations auto-refresh live

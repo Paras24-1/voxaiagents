@@ -75,15 +75,16 @@ export async function GET(req: NextRequest) {
 
     if (search && search.trim()) {
       const cleanSrch = search.trim()
+      const safeSrch = cleanSrch.replace(/[,()"]/g, ' ').trim()
       const digitsOnly = cleanSrch.replace(/\D/g, '')
 
       let orConditions = [
-        `name.ilike.%${cleanSrch}%`,
-        `phone_number.ilike.%${cleanSrch}%`,
-        `last_message.ilike.%${cleanSrch}%`
+        `name.ilike."%${safeSrch}%"`,
+        `phone_number.ilike."%${safeSrch}%"`,
+        `last_message.ilike."%${safeSrch}%"`
       ]
       if (digitsOnly.length >= 3) {
-        orConditions.push(`phone_number.ilike.%${digitsOnly}%`)
+        orConditions.push(`phone_number.ilike."%${digitsOnly}%"`)
       }
 
       // Also search matching leads in leads table by name or phone
@@ -95,16 +96,19 @@ export async function GET(req: NextRequest) {
           .limit(100)
 
         if (digitsOnly.length >= 3) {
-          leadQuery = leadQuery.or(`name.ilike.%${cleanSrch}%,phone_number.ilike.%${cleanSrch}%,phone_number.ilike.%${digitsOnly}%`)
+          leadQuery = leadQuery.or(`name.ilike."%${safeSrch}%",phone_number.ilike."%${safeSrch}%",phone_number.ilike."%${digitsOnly}%"`)
         } else {
-          leadQuery = leadQuery.or(`name.ilike.%${cleanSrch}%,phone_number.ilike.%${cleanSrch}%`)
+          leadQuery = leadQuery.or(`name.ilike."%${safeSrch}%",phone_number.ilike."%${safeSrch}%"`)
         }
 
         const { data: leadMatches } = await leadQuery
         if (leadMatches && leadMatches.length > 0) {
+          const seenPhones = new Set<string>()
           leadMatches.forEach(l => {
-            if (l.phone_number) {
-              orConditions.push(`phone_number.eq.${l.phone_number}`)
+            if (l.phone_number && !seenPhones.has(l.phone_number)) {
+              seenPhones.add(l.phone_number)
+              const safePhone = l.phone_number.replace(/"/g, '')
+              orConditions.push(`phone_number.eq."${safePhone}"`)
             }
           })
         }
