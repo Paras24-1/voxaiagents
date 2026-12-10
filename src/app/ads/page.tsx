@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabaseClient'
 import { useOrg } from '@/contexts/OrgContext'
 import Sidebar from '@/components/Sidebar'
+import AdsLauncherModal from '@/components/ads/AdsLauncherModal'
 import {
   Megaphone,
   RefreshCw,
@@ -165,6 +166,7 @@ export default function MetaAdsManagerPage() {
   const [editingBudgetId, setEditingBudgetId] = useState<string | null>(null)
   const [budgetInput, setBudgetInput] = useState('')
   const [savingBudget, setSavingBudget] = useState(false)
+  const [launcherOpen, setLauncherOpen] = useState(false)
 
   useEffect(() => {
     if (!authLoading && !profile) router.push('/login')
@@ -479,12 +481,12 @@ export default function MetaAdsManagerPage() {
               </button>
 
               <button
-                disabled
-                title="Ads Launcher will be added in the next step"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-blue-600/40 text-white/70 cursor-not-allowed border border-blue-500/30"
+                onClick={() => setLauncherOpen(true)}
+                disabled={!accountId}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white shadow-sm transition-colors disabled:opacity-50"
               >
                 <Rocket className="w-3.5 h-3.5" />
-                Launch Ad (Soon)
+                Launch Ad
               </button>
 
               <button
@@ -895,6 +897,14 @@ export default function MetaAdsManagerPage() {
           </>
         )}
       </main>
+
+      <AdsLauncherModal
+        open={launcherOpen}
+        accountId={accountId}
+        currency={currency}
+        onClose={() => setLauncherOpen(false)}
+        onLaunched={() => fetchInsights()}
+      />
     </div>
   )
 }
