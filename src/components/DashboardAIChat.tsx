@@ -13,6 +13,9 @@ import {
   Database,
   Bot,
   User,
+  CalendarClock,
+  CheckCircle2,
+  Eye,
 } from 'lucide-react'
 
 interface ChatMessage {
@@ -89,6 +92,19 @@ export default function DashboardAIChat() {
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
+  // Daily 7 PM WhatsApp Report state
+  const isAdmin = profile?.role === 'admin' || profile?.role === 'owner'
+  const [activeTab, setActiveTab] = useState<'chat' | 'report'>('chat')
+  const [reportLoading, setReportLoading] = useState(false)
+  const [reportSaving, setReportSaving] = useState(false)
+  const [reportSending, setReportSending] = useState(false)
+  const [reportEnabled, setReportEnabled] = useState(false)
+  const [reportPhone, setReportPhone] = useState('')
+  const [reportTime, setReportTime] = useState('19:00')
+  const [reportTemplate, setReportTemplate] = useState('')
+  const [reportPreview, setReportPreview] = useState('')
+  const [reportMsg, setReportMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
+
   useEffect(() => {
     const handleOpen = () => setIsOpen(true)
     window.addEventListener('open-dashboard-ai', handleOpen)
@@ -96,11 +112,101 @@ export default function DashboardAIChat() {
   }, [])
 
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && activeTab === 'chat') {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
       setTimeout(() => inputRef.current?.focus(), 120)
     }
-  }, [isOpen, messages, loading])
+  }, [isOpen, activeTab, messages, loading])
+
+  const loadReportConfig = async (withPreview = false) => {
+    setReportLoading(true)
+    setReportMsg(null)
+    try {
+      const { data: sessionData } = await supabase.auth.getSession()
+      const token = sessionData?.session?.access_token
+      const res = await fetch(`/api/daily-report${withPreview ? '?preview=1' : ''}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Failed to load report config')
+      if (data.config) {
+        setReportEnabled(Boolean(data.config.enabled))
+        setReportPhone(data.config.phone || '')
+        setReportTime(data.config.time || '19:00')
+        setReportTemplate(data.config.template_name || '')
+      }
+      if (data.preview) setReportPreview(data.preview)
+      if (data.migrationRequired) {
+        setReportMsg({
+          type: 'err',
+          text: 'Run supabase/migration_daily_whatsapp_report.sql in Supabase SQL Editor to persist schedule settings.',
+        })
+      }
+    } catch (err: any) {
+      setReportMsg({ type: 'err', text: err?.message || 'Failed to load settings' })
+    } finally {
+      setReportLoading(false)
+    }
+  }
+
+  const saveReportConfig = async () => {
+    setReportSaving(true)
+    setReportMsg(null)
+    try {
+      const { data: sessionData } = await supabase.auth.getSession()
+      const token = sessionData?.session?.access_token
+      const res = await fetch('/api/daily-report', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          enabled: reportEnabled,
+          phone: reportPhone,
+          time: reportTime,
+          timezone: 'Asia/Kolkata',
+          template_name: reportTemplate,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Failed to save schedule')
+      setReportMsg({ type: 'ok', text: `Saved! Daily report ${reportEnabled ? `scheduled for ${reportTime} IST` : 'paused'}.` })
+    } catch (err: any) {
+      setReportMsg({ type: 'err', text: err?.message || 'Failed to save schedule' })
+    } finally {
+      setReportSaving(false)
+    }
+  }
+
+  const sendReportNow = async () => {
+    setReportSending(true)
+    setReportMsg(null)
+    try {
+      const { data: sessionData } = await supabase.auth.getSession()
+      const token = sessionData?.session?.access_token
+      const res = await fetch('/api/daily-report', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          phone: reportPhone,
+          timezone: 'Asia/Kolkata',
+          template_name: reportTemplate,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Failed to send report')
+      if (data.reportText) setReportPreview(data.reportText)
+      setReportMsg({ type: 'ok', text: 'Daily report sent on WhatsApp!' })
+    } catch (err: any) {
+      setReportMsg({ type: 'err', text: err?.message || 'Failed to send WhatsApp report' })
+    } finally {
+      setReportSending(false)
+    }
+  }
 
   // Hide on unauthenticated or public/auth routes
   if (!user || !profile || !pathname) return null
@@ -206,7 +312,24 @@ export default function DashboardAIChat() {
               </div>
             </div>
             <div className="flex items-center gap-1 shrink-0">
-              {messages.length > 0 && (
+              {isAdmin && (
+                <button
+                  onClick={() => {
+                    const next = activeTab === 'chat' ? 'report' : 'chat'
+                    setActiveTab(next)
+                    if (next === 'report') loadReportConfig(false)
+                  }}
+                  title={activeTab === 'chat' ? 'Daily 7 PM WhatsApp Report' : 'Back to AI Chat'}
+                  className={`p-1.5 rounded-lg transition-colors ${
+                    activeTab === 'report'
+                      ? 'bg-white text-emerald-700'
+                      : 'hover:bg-white/15 text-emerald-100 hover:text-white'
+                  }`}
+                >
+                  <CalendarClock className="w-4 h-4" />
+                </button>
+              )}
+              {activeTab === 'chat' && messages.length > 0 && (
                 <button
                   onClick={() => setMessages([])}
                   title="Clear conversation"
@@ -224,6 +347,131 @@ export default function DashboardAIChat() {
               </button>
             </div>
           </div>
+
+          {activeTab === 'report' && isAdmin ? (
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4 bg-slate-50 dark:bg-slate-950/60">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h4 className="text-xs font-bold text-slate-900 dark:text-white">
+                    Daily 7 PM WhatsApp Report
+                  </h4>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Auto-send leads, chats, orders, revenue & demand insights
+                  </p>
+                </div>
+                <label className="relative inline-flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={reportEnabled}
+                    onChange={(e) => setReportEnabled(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-9 h-5 bg-slate-300 dark:bg-slate-700 rounded-full peer peer-checked:bg-emerald-600 after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-full" />
+                </label>
+              </div>
+
+              {reportLoading ? (
+                <div className="flex items-center gap-2 text-xs text-slate-500 py-4">
+                  <Loader2 className="w-4 h-4 animate-spin text-emerald-500" />
+                  Loading report settings...
+                </div>
+              ) : (
+                <>
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Recipient WhatsApp Number(s)
+                      </label>
+                      <input
+                        type="text"
+                        value={reportPhone}
+                        onChange={(e) => setReportPhone(e.target.value)}
+                        placeholder="e.g. 919876543210 (comma-separated for multiple)"
+                        className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                          Send Time (IST)
+                        </label>
+                        <input
+                          type="time"
+                          value={reportTime}
+                          onChange={(e) => setReportTime(e.target.value)}
+                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                          Template (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          value={reportTemplate}
+                          onChange={(e) => setReportTemplate(e.target.value)}
+                          placeholder="Meta template name"
+                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {reportMsg && (
+                    <div
+                      className={`text-[11px] px-3 py-2 rounded-xl border flex items-start gap-2 ${
+                        reportMsg.type === 'ok'
+                          ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300'
+                      }`}
+                    >
+                      {reportMsg.type === 'ok' && <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />}
+                      <span>{reportMsg.text}</span>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      onClick={saveReportConfig}
+                      disabled={reportSaving}
+                      className="flex-1 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold transition-colors"
+                    >
+                      {reportSaving ? 'Saving...' : 'Save Schedule'}
+                    </button>
+                    <button
+                      onClick={() => loadReportConfig(true)}
+                      disabled={reportLoading}
+                      className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      Preview
+                    </button>
+                    <button
+                      onClick={sendReportNow}
+                      disabled={reportSending || !reportPhone.trim()}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-40 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      {reportSending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                      {reportSending ? 'Sending...' : 'Send Today’s Report Now'}
+                    </button>
+                  </div>
+
+                  {reportPreview && (
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                        WhatsApp Report Preview
+                      </p>
+                      <pre className="whitespace-pre-wrap font-sans text-[11px] leading-relaxed text-slate-700 dark:text-slate-200">
+                        {reportPreview}
+                      </pre>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          ) : (
+            <>
 
           {/* Messages Area */}
           <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4 bg-slate-50 dark:bg-slate-950/60">
@@ -328,6 +576,8 @@ export default function DashboardAIChat() {
               </button>
             </div>
           </div>
+            </>
+          )}
         </div>
       )}
     </>
