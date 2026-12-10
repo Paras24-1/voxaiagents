@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabaseClient'
 import { useOrg } from '@/contexts/OrgContext'
@@ -130,6 +130,7 @@ export default function MetaAdsManagerPage() {
   const router = useRouter()
 
   const [connLoading, setConnLoading] = useState(true)
+  const initializedOrgRef = useRef<string | null>(null)
   const [connected, setConnected] = useState(false)
   const [migrationRequired, setMigrationRequired] = useState(false)
   const [accountId, setAccountId] = useState<string>('')
@@ -184,8 +185,8 @@ export default function MetaAdsManagerPage() {
     }
   }, [getAuthHeaders])
 
-  const checkConnection = useCallback(async () => {
-    setConnLoading(true)
+  const checkConnection = useCallback(async (silent = false) => {
+    if (!silent) setConnLoading(true)
     setError('')
     try {
       const headers = await getAuthHeaders()
@@ -239,7 +240,11 @@ export default function MetaAdsManagerPage() {
 
   // Handle Facebook OAuth ?code= callback if redirected back from Meta Login
   useEffect(() => {
-    if (!profile) return
+    const orgId = profile?.org_id
+    if (!orgId) return
+    if (initializedOrgRef.current === orgId) return
+    initializedOrgRef.current = orgId
+
     const params = new URLSearchParams(window.location.search)
     const code = params.get('code')
     if (!code) {
@@ -272,7 +277,7 @@ export default function MetaAdsManagerPage() {
       }
     }
     completeOAuth()
-  }, [profile, checkConnection, getAuthHeaders])
+  }, [profile?.org_id, checkConnection, getAuthHeaders])
 
   useEffect(() => {
     if (connected && accountId) {
