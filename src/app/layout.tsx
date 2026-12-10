@@ -15,6 +15,7 @@ import { headers } from 'next/headers'
 import { supabaseAdmin } from '@/lib/supabase'
 import FollowupNotifier from '@/components/FollowupNotifier'
 import MobileBottomNav from '@/components/MobileBottomNav'
+import DashboardAIChat from '@/components/DashboardAIChat'
 
 export async function generateMetadata(): Promise<Metadata> {
   const headersList = await headers()
@@ -86,6 +87,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <OrgProvider>
             {children}
             <FollowupNotifier />
+            <DashboardAIChat />
             <CapacitorBridge />
             <MobileBottomNav />
           </OrgProvider>

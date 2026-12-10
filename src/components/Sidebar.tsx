@@ -11,7 +11,7 @@ import SettingsPanel from '@/components/admin/SettingsPanel'
 import { supabase } from '@/lib/supabaseClient'
 import { 
   Menu, X, BarChart2, MessageSquare, Calendar, Users, 
-  Send, Sun, Moon, Settings, LogOut, Package, PhoneCall, ShoppingBag, Mail, Shield, MessageCircle, Globe, GitBranch, Brain, Sparkles
+  Send, Sun, Moon, Settings, LogOut, Package, PhoneCall, ShoppingBag, Mail, Shield, MessageCircle, Globe, GitBranch, Brain, Sparkles, Megaphone
 } from 'lucide-react'
 
 export default function Sidebar() {
@@ -126,6 +126,12 @@ export default function Sidebar() {
       name: 'Analytics',
       href: '/analytics',
       icon: BarChart2,
+      visible: !isVoiceOnly && isAdmin
+    },
+    {
+      name: 'Meta Ads',
+      href: '/ads',
+      icon: Megaphone,
       visible: !isVoiceOnly && isAdmin
     },
     {
@@ -328,6 +334,18 @@ export default function Sidebar() {
                 </Link>
               )
             })}
+
+            {/* AI Dashboard Analyst Trigger */}
+            <button
+              onClick={() => {
+                closeSidebar()
+                window.dispatchEvent(new Event('open-dashboard-ai'))
+              }}
+              className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 transition-all"
+            >
+              <Sparkles className="w-4 h-4 shrink-0 text-emerald-400" />
+              <span>AI Analyst</span>
+            </button>
 
             {/* Team Option (Admin Panel Trigger) */}
             {isAdmin && (
