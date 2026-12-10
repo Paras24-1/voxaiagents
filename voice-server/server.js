@@ -1027,16 +1027,15 @@ app.post(['/api/plivo/incoming', '/api/plivo/incoming/:agentId'], async (req, re
   }
 
   const host = req.headers.host;
-  const protocol = req.headers['x-forwarded-proto'] === 'https' ? 'wss' : 'ws';
-
-  if (callUuid) {
-    startPlivoRecording(callUuid, host);
-  }
+  const wsProtocol = req.headers['x-forwarded-proto'] === 'https' ? 'wss' : 'ws';
+  const httpProtocol = req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
+  const recordCallbackUrl = `${httpProtocol}://${host}/api/plivo/events?action=record`;
 
   res.type('text/xml');
   res.send(`<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Stream bidirectional="true" keepCallAlive="true" contentType="audio/x-mulaw;rate=8000">${protocol}://${host}/plivo-stream/${agentId}?callUuid=${callUuid}&amp;customerPhone=${encodeURIComponent(fromNumber)}</Stream>
+  <Record action="${recordCallbackUrl}" method="POST" startOnDialAnswer="true" redirect="false" fileFormat="mp3" maxLength="1800" />
+  <Stream bidirectional="true" keepCallAlive="true" contentType="audio/x-mulaw;rate=8000">${wsProtocol}://${host}/plivo-stream/${agentId}?callUuid=${callUuid}&amp;customerPhone=${encodeURIComponent(fromNumber)}</Stream>
   <Hangup />
 </Response>`);
 });
@@ -1107,7 +1106,9 @@ app.post([
   }
 
   const host = req.headers.host;
-  const protocol = req.headers['x-forwarded-proto'] === 'https' ? 'wss' : 'ws';
+  const wsProtocol = req.headers['x-forwarded-proto'] === 'https' ? 'wss' : 'ws';
+  const httpProtocol = req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
+  const recordCallbackUrl = `${httpProtocol}://${host}/api/plivo/events?action=record`;
 
   let contextData = activeCallContexts.get(callUuid);
   if (!contextData && customerPhone) {
@@ -1121,18 +1122,15 @@ app.post([
     }
   }
 
-  let streamUrl = `${protocol}://${host}/plivo-stream/${agentId}/${contactId || 'direct'}?callUuid=${callUuid}&amp;customerPhone=${encodeURIComponent(customerPhone || '')}`;
+  let streamUrl = `${wsProtocol}://${host}/plivo-stream/${agentId}/${contactId || 'direct'}?callUuid=${callUuid}&amp;customerPhone=${encodeURIComponent(customerPhone || '')}`;
   if (contextData) {
     streamUrl += `&amp;context=${encodeURIComponent(JSON.stringify(contextData))}`;
-  }
-
-  if (callUuid) {
-    startPlivoRecording(callUuid, host);
   }
 
   res.type('text/xml');
   res.send(`<?xml version="1.0" encoding="UTF-8"?>
 <Response>
+  <Record action="${recordCallbackUrl}" method="POST" startOnDialAnswer="true" redirect="false" fileFormat="mp3" maxLength="1800" />
   <Stream bidirectional="true" keepCallAlive="true" contentType="audio/x-mulaw;rate=8000">${streamUrl}</Stream>
   <Hangup />
 </Response>`);
@@ -1163,7 +1161,14 @@ app.all('/api/plivo/events', async (req, res) => {
   const params = { ...req.query, ...req.body };
   const callUuid = params.CallUUID || params.call_uuid || params.DialALegUUID || '';
   const contactId = params.contactId || '';
-  const recordingUrl = params.RecordUrl || params.RecordingUrl || params.recording_url || '';
+  const recordingUrl =
+    params.RecordUrl ||
+    params.RecordURL ||
+    params.RecordingUrl ||
+    params.RecordingURL ||
+    params.recording_url ||
+    params.record_url ||
+    '';
   const duration = Number(params.Duration || params.BillDuration || params.DialHangupDuration || 0);
   const hangupCause = params.HangupCauseName || params.HangupCause || params.CallStatus || '';
 
