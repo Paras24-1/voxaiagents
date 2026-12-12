@@ -4,12 +4,13 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { Conversation, Stage } from '@/types'
 import { useConversations } from '@/hooks'
 import { formatDistanceToNow } from 'date-fns'
-import { Search, Filter, Wifi, Trash2, X, UserPlus, Ban, ChevronDown, CheckCheck, CheckSquare, Square, Send, Clock, ListChecks, Paperclip, AlertTriangle, CheckCircle2, MessageSquare, Check, Bot, User } from 'lucide-react'
+import { Search, Filter, Wifi, Trash2, X, UserPlus, Ban, ChevronDown, CheckCheck, CheckSquare, Square, Send, Clock, ListChecks, Paperclip, AlertTriangle, CheckCircle2, MessageSquare, Check, Bot, User, BookOpen } from 'lucide-react'
 import { useOrg } from '@/contexts/OrgContext'
 import { supabase, fetchWithAuth } from '@/lib/supabaseClient'
 import { motion } from 'framer-motion'
 import { useLeadStages } from '@/hooks/useLeadStages'
 import CreateLeadModal from '@/components/leads/CreateLeadModal'
+import AddToPhonebookModal from '@/components/bulk/AddToPhonebookModal'
 import { formatLeadSerialNumber } from '@/lib/leadUtils'
 
 const STAGES: Stage[] = ['new', 'interested', 'booking', 'confirmed', 'cancelled', 'completed', 'followup', 'not_interested', 'call_done', 'low_budget', 'hot_customer', 'not_connected', 'joined', 'not_joined', 'contact_save', 'contact_not_save', 'unknown']
@@ -127,6 +128,8 @@ export default function ConversationList({ selectedId, onSelect, onDelete }: Pro
   const [isMultiSelect, setIsMultiSelect] = useState(false)
   const [selectedConvIds, setSelectedConvIds] = useState<Set<string>>(new Set())
   const [showBulkModal, setShowBulkModal] = useState(false)
+  const [showPhonebookModal, setShowPhonebookModal] = useState(false)
+  const [phonebookToast, setPhonebookToast] = useState<string | null>(null)
 
   // Top-Level Assignment Modal State (Prevents hover jitter / infinite re-render loop)
   const [assigningConv, setAssigningConv] = useState<Conversation | null>(null)
@@ -693,6 +696,14 @@ export default function ConversationList({ selectedId, onSelect, onDelete }: Pro
               <span>Manual</span>
             </button>
             <button
+              onClick={() => setShowPhonebookModal(true)}
+              title="Add selected chats to a new or existing phonebook"
+              className="px-2.5 sm:px-3 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 font-bold text-xs border border-sky-500/40 flex items-center gap-1.5 transition-all cursor-pointer"
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Phonebook</span>
+            </button>
+            <button
               onClick={() => setShowBulkModal(true)}
               className="px-3 sm:px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-extrabold text-xs shadow-md shadow-emerald-500/20 flex items-center gap-1.5 transition-all cursor-pointer"
             >
@@ -715,6 +726,26 @@ export default function ConversationList({ selectedId, onSelect, onDelete }: Pro
             refetch()
           }}
         />
+      )}
+
+      {/* Add to Phonebook Modal */}
+      <AddToPhonebookModal
+        isOpen={showPhonebookModal}
+        onClose={() => setShowPhonebookModal(false)}
+        contacts={conversations.filter(c => selectedConvIds.has(c.id))}
+        onSuccess={({ phonebookName, count }) => {
+          setIsMultiSelect(false)
+          setSelectedConvIds(new Set())
+          setPhonebookToast(`Added ${count} contact${count === 1 ? '' : 's'} to "${phonebookName}"`)
+          setTimeout(() => setPhonebookToast(null), 4000)
+        }}
+      />
+
+      {phonebookToast && (
+        <div className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-[9999] bg-slate-900 text-white border border-emerald-500/40 px-4 py-2.5 rounded-xl shadow-2xl text-xs font-bold flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span>{phonebookToast}</span>
+        </div>
       )}
 
       {/* Top-Level Assignment Modal (Completely isolated from sidebar hover loops) */}

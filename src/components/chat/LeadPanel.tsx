@@ -9,7 +9,8 @@ import { motion, AnimatePresence } from 'framer-motion'
 
 import { INDIAN_STATES } from '@/lib/constants'
 import { formatLeadSerialNumber } from '@/lib/leadUtils'
-import { RefreshCw, Phone, User, Target, MapPin, Wrench, Star, CheckCircle, MessageSquare, TrendingUp, StickyNote, Save, Calendar, Clock, Trash2, X, Plus, Check, Edit2, Ban, ChevronDown, Loader2, Tag, ArrowLeft, Hash, ExternalLink } from 'lucide-react'
+import { RefreshCw, Phone, User, Target, MapPin, Wrench, Star, CheckCircle, MessageSquare, TrendingUp, StickyNote, Save, Calendar, Clock, Trash2, X, Plus, Check, Edit2, Ban, ChevronDown, Loader2, Tag, ArrowLeft, Hash, ExternalLink, BookOpen } from 'lucide-react'
+import AddToPhonebookModal from '@/components/bulk/AddToPhonebookModal'
 
 const getLocalDateString = (d: Date) => {
   const year = d.getFullYear();
@@ -33,6 +34,8 @@ export default function LeadPanel({ conversation, lead, onLeadUpdate, onBack }: 
   onBack?: () => void
 }) {
   const { profile, org } = useOrg()
+  const [showPhonebookModal, setShowPhonebookModal] = useState(false)
+  const [phonebookSavedMsg, setPhonebookSavedMsg] = useState<string | null>(null)
   const isOsmoRo = 
     profile?.email?.toLowerCase() === 'paanifilter9@gmail.com' ||
     org?.name?.toLowerCase().includes('osmo') ||
@@ -1318,8 +1321,17 @@ export default function LeadPanel({ conversation, lead, onLeadUpdate, onBack }: 
           />
         </div>
 
-        {/* Block Lead Button */}
-        <div className="pt-4 mt-4 border-t border-red-100 dark:border-red-900/30">
+        {/* Add to Phonebook & Block Lead Buttons */}
+        <div className="pt-4 mt-4 border-t border-gray-100 dark:border-gray-800 space-y-2.5">
+          <button
+            type="button"
+            onClick={() => setShowPhonebookModal(true)}
+            className="w-full flex items-center justify-center gap-2 py-3 rounded-xl text-xs font-bold transition-all shadow-sm border bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900/60 dark:hover:bg-emerald-950/70 cursor-pointer"
+          >
+            <BookOpen className="w-4 h-4" />
+            {phonebookSavedMsg || 'Add to Phonebook'}
+          </button>
+
           <button
             onClick={handleBlockLead}
             disabled={blockingLead}
@@ -1338,6 +1350,32 @@ export default function LeadPanel({ conversation, lead, onLeadUpdate, onBack }: 
           </button>
         </div>
       </div>
+
+      {/* Add to Phonebook Modal */}
+      {showPhonebookModal && mounted && createPortal(
+        <AddToPhonebookModal
+          isOpen={showPhonebookModal}
+          onClose={() => setShowPhonebookModal(false)}
+          contacts={[
+            {
+              phone_number: lead?.phone_number || conversation.phone_number,
+              name: lead?.name || (conversation as any).name || (conversation as any).customer_name,
+              customer_name: (conversation as any).customer_name || (conversation as any).name,
+              stage: conversation.stage,
+              lead_quality: lead?.lead_quality,
+              city: (lead as any)?.city,
+              state: leadState || (lead as any)?.state,
+              source: (lead as any)?.source,
+              crop: (lead as any)?.crop,
+            },
+          ]}
+          onSuccess={({ phonebookName }) => {
+            setPhonebookSavedMsg(`Added to "${phonebookName}"`)
+            setTimeout(() => setPhonebookSavedMsg(null), 4000)
+          }}
+        />,
+        document.body
+      )}
 
       {/* Centered Modal for Set Followup */}
       {showFollowupModal && mounted && createPortal(

@@ -30,7 +30,8 @@ import {
   StickyNote,
   Save,
   CheckCircle,
-  Edit2
+  Edit2,
+  BookOpen
 } from 'lucide-react'
 import Link from 'next/link'
 import Sidebar from '@/components/Sidebar'
@@ -40,6 +41,7 @@ import { useLeadStages } from '@/hooks/useLeadStages'
 import CustomStageModal from '@/components/leads/CustomStageModal'
 import BulkImportLeadsModal from '@/components/leads/BulkImportLeadsModal'
 import CreateLeadModal from '@/components/leads/CreateLeadModal'
+import AddToPhonebookModal, { PhonebookContactInput } from '@/components/bulk/AddToPhonebookModal'
 import { CANONICAL_CROP_LIST, isCropMatch, normalizeCrop } from '@/lib/cropUtils'
 
 interface Lead {
@@ -282,6 +284,7 @@ function LeadsContent() {
   const [confirmDeleteModal, setConfirmDeleteModal] = useState<{ isOpen: boolean; lead?: Lead | null; ids?: string[]; permanent?: boolean }>({ isOpen: false })
   const [isProcessingDelete, setIsProcessingDelete] = useState(false)
   const [toastMessage, setToastMessage] = useState<{ text: string; lead?: Lead | null; type: 'success' | 'info' | 'error' } | null>(null)
+  const [phonebookContacts, setPhonebookContacts] = useState<PhonebookContactInput[] | null>(null)
   
   // Filters
   const [search, setSearch] = useState('')
@@ -3240,6 +3243,13 @@ function LeadsContent() {
                   <MessageSquare className="w-4 h-4" />
                   Open Conversation Chat
                 </Link>
+                <button
+                  onClick={() => setPhonebookContacts([activeLead])}
+                  className="py-3.5 px-3.5 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-950/70 border border-emerald-200 dark:border-emerald-900/60 text-emerald-700 dark:text-emerald-300 text-sm font-bold rounded-2xl flex items-center justify-center gap-2 transition-all cursor-pointer"
+                  title="Add lead to a phonebook"
+                >
+                  <BookOpen className="w-4 h-4" />
+                </button>
                 {!isDeletedView ? (
                   <button
                     onClick={() => setConfirmDeleteModal({ isOpen: true, lead: activeLead, permanent: false })}
@@ -3329,6 +3339,17 @@ function LeadsContent() {
                 >
                   {bulkAssigning ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <UserCheck className="w-3.5 h-3.5" />}
                   Apply Bulk Assignment
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPhonebookContacts(leads.filter(l => selectedLeadPhones.includes(l.phone_number)))}
+                  disabled={bulkAssigning || isProcessingDelete}
+                  className="px-3.5 py-1.5 text-xs font-bold text-emerald-300 hover:text-white bg-emerald-950/60 hover:bg-emerald-800 border border-emerald-700/60 rounded-xl transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  title="Add selected leads to a new or existing phonebook"
+                >
+                  <BookOpen className="w-3.5 h-3.5" />
+                  Add to Phonebook
                 </button>
 
                 <button
@@ -3632,6 +3653,20 @@ function LeadsContent() {
           </div>
         </div>
       )}
+
+      {/* Add to Phonebook Modal */}
+      <AddToPhonebookModal
+        isOpen={Boolean(phonebookContacts && phonebookContacts.length > 0)}
+        onClose={() => setPhonebookContacts(null)}
+        contacts={phonebookContacts || []}
+        onSuccess={({ phonebookName, count }) => {
+          setSelectedLeadPhones([])
+          setToastMessage({
+            text: `Added ${count} contact${count === 1 ? '' : 's'} to "${phonebookName}" phonebook.`,
+            type: 'success',
+          })
+        }}
+      />
 
       {/* Confirm Delete Lead Modal */}
       {confirmDeleteModal.isOpen && (
