@@ -683,51 +683,63 @@ export default function ConversationList({ selectedId, onSelect, onDelete }: Pro
 
       {/* Floating Action Bar when Multi-Select is Active */}
       {isMultiSelect && selectedConvIds.size > 0 && (
-        <div className="p-3 bg-slate-900 text-white border-t border-slate-800 shadow-2xl flex items-center justify-between gap-2 z-20 shrink-0 select-none">
-          <div className="flex items-center gap-2.5">
-            <span className="w-6 h-6 rounded-full bg-emerald-500 text-white font-extrabold text-xs flex items-center justify-center shadow-sm">
-              {selectedConvIds.size}
-            </span>
-            <div>
-              <p className="text-xs font-bold text-white leading-none">Chats Selected</p>
-              <p className="text-[10px] text-emerald-400 font-semibold mt-0.5">
-                Ready to send
+        <div className="p-2.5 sm:p-3 bg-slate-900 text-white border-t border-slate-800 shadow-2xl flex flex-col gap-2 z-20 shrink-0 select-none">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-5 h-5 rounded-full bg-emerald-500 text-white font-extrabold text-[11px] flex items-center justify-center shadow-sm shrink-0">
+                {selectedConvIds.size}
+              </span>
+              <p className="text-xs font-bold text-white truncate">
+                {selectedConvIds.size === 1 ? 'Chat Selected' : 'Chats Selected'}
               </p>
             </div>
-          </div>
-          <div className="flex items-center gap-1.5 sm:gap-2">
             <button
+              type="button"
+              onClick={() => setSelectedConvIds(new Set())}
+              className="text-[11px] font-semibold text-slate-400 hover:text-white transition-colors shrink-0 cursor-pointer"
+            >
+              Clear
+            </button>
+          </div>
+
+          <div className="grid grid-cols-4 gap-1.5">
+            <button
+              type="button"
               onClick={() => handleBulkToggleAI(true)}
               disabled={updatingBulkAi}
               title="Switch selected chats to AI Assistant Mode"
-              className="px-2.5 sm:px-3 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 font-bold text-xs border border-emerald-500/40 flex items-center gap-1 transition-all cursor-pointer disabled:opacity-50"
+              className="px-1.5 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 font-bold text-[11px] border border-emerald-500/40 flex items-center justify-center gap-1 transition-all cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
-              <Bot className="w-3.5 h-3.5" />
+              <Bot className="w-3.5 h-3.5 shrink-0" />
               <span>AI</span>
             </button>
             <button
+              type="button"
               onClick={() => handleBulkToggleAI(false)}
               disabled={updatingBulkAi}
               title="Switch selected chats to Manual (Human Takeover) Mode"
-              className="px-2.5 sm:px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-bold text-xs border border-amber-500/40 flex items-center gap-1 transition-all cursor-pointer disabled:opacity-50"
+              className="px-1.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-bold text-[11px] border border-amber-500/40 flex items-center justify-center gap-1 transition-all cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
-              <User className="w-3.5 h-3.5" />
+              <User className="w-3.5 h-3.5 shrink-0" />
               <span>Manual</span>
             </button>
             <button
+              type="button"
               onClick={() => setShowPhonebookModal(true)}
               title="Add selected chats to a new or existing phonebook"
-              className="px-2.5 sm:px-3 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 font-bold text-xs border border-sky-500/40 flex items-center gap-1.5 transition-all cursor-pointer"
+              className="px-1.5 py-1.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 font-bold text-[11px] border border-sky-500/40 flex items-center justify-center gap-1 transition-all cursor-pointer whitespace-nowrap"
             >
-              <BookOpen className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Phonebook</span>
+              <BookOpen className="w-3.5 h-3.5 shrink-0" />
+              <span>Book</span>
             </button>
             <button
+              type="button"
               onClick={() => setShowBulkModal(true)}
-              className="px-3 sm:px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-extrabold text-xs shadow-md shadow-emerald-500/20 flex items-center gap-1.5 transition-all cursor-pointer"
+              title="Send bulk message to selected chats"
+              className="px-1.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-extrabold text-[11px] shadow-md shadow-emerald-500/20 flex items-center justify-center gap-1 transition-all cursor-pointer whitespace-nowrap"
             >
-              <Send className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Send Message</span>
+              <Send className="w-3.5 h-3.5 shrink-0" />
+              <span>Send</span>
             </button>
           </div>
         </div>
