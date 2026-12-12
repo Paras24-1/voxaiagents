@@ -407,6 +407,24 @@ export default function ConversationList({ selectedId, onSelect, onDelete }: Pro
 
           <div className="flex items-center gap-2">
             <button
+              type="button"
+              onClick={() => {
+                setIsMultiSelect(prev => {
+                  if (prev) setSelectedConvIds(new Set())
+                  return !prev
+                })
+              }}
+              className={`px-2.5 py-1.5 rounded-xl border transition-all shadow-xs flex items-center gap-1.5 text-xs font-bold cursor-pointer ${
+                isMultiSelect
+                  ? 'text-blue-700 dark:text-blue-300 bg-blue-100 dark:bg-blue-950/60 border-blue-300 dark:border-blue-700'
+                  : 'text-gray-600 dark:text-gray-300 bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-700'
+              }`}
+              title={isMultiSelect ? 'Exit multi-select' : 'Select multiple chats'}
+            >
+              <CheckSquare className="w-3.5 h-3.5" />
+              <span>{isMultiSelect ? 'Done' : 'Select'}</span>
+            </button>
+            <button
               onClick={() => setShowAddLead(true)}
               className="px-2.5 py-1.5 rounded-xl text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/60 dark:border-emerald-800/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-all shadow-xs flex items-center gap-1.5 text-xs font-bold"
               title="Add New Lead & Start Chat"
