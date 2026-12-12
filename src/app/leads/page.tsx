@@ -2761,9 +2761,10 @@ function LeadsContent() {
           </div>
 
         </div>
+      </main>
 
-        {/* Lead details Drawer (Opens on Right side) */}
-        {activeLead && (
+      {/* Lead details Drawer (Opens on Right side) */}
+      {activeLead && (
           <div className="fixed inset-0 bg-black/30 dark:bg-black/50 backdrop-blur-md z-[200] flex justify-end transition-opacity duration-300">
             {/* Click outside to close */}
             <div className="flex-1 cursor-pointer" onClick={() => setActiveLead(null)} />
@@ -3263,7 +3264,6 @@ function LeadsContent() {
             </div>
           </div>
         )}
-      </main>
 
       {/* Bulk Import Leads Modal */}
       <BulkImportLeadsModal
@@ -3389,7 +3389,7 @@ function LeadsContent() {
       )}
       {/* Set Followup Modal */}
       {showFollowupModal && targetLeadForFollowup && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-fade-in">
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[250] flex items-center justify-center p-4 animate-fade-in">
           <div className="absolute inset-0" onClick={() => setShowFollowupModal(false)} />
           
           <div className="relative bg-white dark:bg-gray-900 rounded-3xl border border-gray-200 dark:border-gray-800 p-6 shadow-2xl max-w-md w-full overflow-y-auto max-h-[90vh] z-10 flex flex-col space-y-4 animate-scale-up">
@@ -3537,7 +3537,7 @@ function LeadsContent() {
 
       {/* Complete Followup / Mark Done Modal */}
       {showMarkDoneModal && targetLeadForDone && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-fade-in">
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[250] flex items-center justify-center p-4 animate-fade-in">
           <div className="absolute inset-0" onClick={() => setShowMarkDoneModal(false)} />
           
           <div className="relative bg-white dark:bg-gray-900 rounded-3xl border border-gray-200 dark:border-gray-800 p-6 shadow-2xl max-w-md w-full overflow-y-auto max-h-[90vh] z-10 flex flex-col space-y-4 animate-scale-up">
@@ -3635,7 +3635,7 @@ function LeadsContent() {
 
       {/* Confirm Delete Lead Modal */}
       {confirmDeleteModal.isOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[250] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-150">
             <div className="flex items-start gap-3.5">
               <div className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${

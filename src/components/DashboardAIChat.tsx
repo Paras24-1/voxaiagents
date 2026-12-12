@@ -288,7 +288,7 @@ export default function DashboardAIChat() {
           onClick={() => setIsOpen(true)}
           aria-label="Open AI Dashboard Analyst"
           title="Ask AI about your dashboard"
-          className="fixed bottom-20 md:bottom-6 right-4 md:right-6 z-[9990] flex items-center gap-2 px-4 py-3 rounded-full bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-semibold text-sm shadow-xl shadow-emerald-900/30 border border-emerald-400/30 transition-all active:scale-95"
+          className="fixed bottom-20 md:bottom-6 right-4 md:right-6 z-40 flex items-center gap-2 px-4 py-3 rounded-full bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-semibold text-sm shadow-xl shadow-emerald-900/30 border border-emerald-400/30 transition-all active:scale-95"
         >
           <Sparkles className="w-4 h-4" />
           <span className="hidden sm:inline">Ask AI</span>
