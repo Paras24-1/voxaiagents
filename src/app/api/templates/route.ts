@@ -147,13 +147,66 @@ export async function GET(req: NextRequest) {
   }
 }
 
+// Minimal valid PDF 1.4 document for Meta Resumable Upload sample header
+const MINIMAL_VALID_PDF = Buffer.from(
+  `%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>
+endobj
+xref
+0 4
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+trailer
+<< /Size 4 /Root 1 0 R >>
+startxref
+190
+%%EOF`,
+  'utf8'
+)
+
 // Helper function to auto-generate sample media handle via Meta Resumable Upload API
-async function getMetaSampleHeaderHandle(tokenStr: string, format: string): Promise<string | null> {
+async function getMetaSampleHeaderHandle(
+  tokenStr: string,
+  format: string
+): Promise<{ handle: string | null; error?: string }> {
   try {
-    const meRes = await fetch(`https://graph.facebook.com/v20.0/debug_token?input_token=${tokenStr}&access_token=${tokenStr}`)
-    const meData = await meRes.json()
-    const appId = meData.data?.app_id
-    if (!appId) return null
+    let appId: string | undefined
+
+    // 1. Try /app endpoint first (works reliably for System User & User tokens)
+    const appRes = await fetch(`https://graph.facebook.com/v20.0/app?access_token=${encodeURIComponent(tokenStr)}`)
+    const appData = await appRes.json().catch(() => ({}))
+    if (appData?.id) {
+      appId = String(appData.id)
+    }
+
+    // 2. Fallback to debug_token
+    if (!appId) {
+      const meRes = await fetch(
+        `https://graph.facebook.com/v20.0/debug_token?input_token=${encodeURIComponent(tokenStr)}&access_token=${encodeURIComponent(tokenStr)}`
+      )
+      const meData = await meRes.json().catch(() => ({}))
+      if (meData?.data?.app_id) {
+        appId = String(meData.data.app_id)
+      }
+    }
+
+    // 3. Fallback to env var
+    if (!appId) {
+      appId = process.env.META_APP_ID || process.env.FACEBOOK_APP_ID || undefined
+    }
+
+    if (!appId) {
+      return { handle: null, error: 'Could not determine Meta App ID from your WhatsApp token.' }
+    }
 
     let fileBuffer: Buffer
     let mimeType: string
@@ -166,7 +219,7 @@ async function getMetaSampleHeaderHandle(tokenStr: string, format: string): Prom
       )
     } else if (format === 'DOCUMENT') {
       mimeType = 'application/pdf'
-      fileBuffer = Buffer.from('%PDF-1.4 %EOF', 'utf8')
+      fileBuffer = MINIMAL_VALID_PDF
     } else if (format === 'VIDEO') {
       mimeType = 'video/mp4'
       fileBuffer = Buffer.from(
@@ -174,28 +227,43 @@ async function getMetaSampleHeaderHandle(tokenStr: string, format: string): Prom
         'base64'
       )
     } else {
-      return null
+      return { handle: null, error: `Unsupported header format: ${format}` }
     }
 
-    const sessionRes = await fetch(`https://graph.facebook.com/v20.0/${appId}/uploads?file_length=${fileBuffer.length}&file_type=${mimeType}&access_token=${tokenStr}`, {
-      method: 'POST'
-    })
-    const sessionData = await sessionRes.json()
-    if (!sessionData.id) return null
+    const sessionRes = await fetch(
+      `https://graph.facebook.com/v20.0/${appId}/uploads?file_length=${fileBuffer.length}&file_type=${encodeURIComponent(mimeType)}&access_token=${encodeURIComponent(tokenStr)}`,
+      { method: 'POST' }
+    )
+    const sessionData = await sessionRes.json().catch(() => ({}))
+    if (!sessionData?.id) {
+      console.error('[templates] Meta upload session failed:', sessionData)
+      return {
+        handle: null,
+        error: sessionData?.error?.message || `Failed to start Meta media upload session for ${format} header.`,
+      }
+    }
 
     const uploadRes = await fetch(`https://graph.facebook.com/v20.0/${sessionData.id}`, {
       method: 'POST',
       headers: {
-        'Authorization': `OAuth ${tokenStr}`,
-        'file_offset': '0'
+        Authorization: `OAuth ${tokenStr}`,
+        file_offset: '0',
       },
-      body: new Uint8Array(fileBuffer)
+      body: new Uint8Array(fileBuffer),
     })
-    const uploadData = await uploadRes.json()
-    return uploadData.h || null
-  } catch (err) {
+    const uploadData = await uploadRes.json().catch(() => ({}))
+    if (!uploadData?.h) {
+      console.error('[templates] Meta media upload failed:', uploadData)
+      return {
+        handle: null,
+        error: uploadData?.error?.message || `Failed to upload sample ${format} media to Meta.`,
+      }
+    }
+
+    return { handle: uploadData.h }
+  } catch (err: any) {
     console.error('[templates] Error generating Meta sample header handle:', err)
-    return null
+    return { handle: null, error: err?.message || 'Failed to generate sample header media' }
   }
 }
 
@@ -281,13 +349,20 @@ export async function POST(req: NextRequest) {
     // 1. Header
     if (header_format && header_format !== 'NONE') {
       const headerComp: any = { type: 'HEADER', format: header_format }
-      if (header_format === 'TEXT' && header_text) {
-        headerComp.text = header_text
-      } else if (['IMAGE', 'DOCUMENT', 'VIDEO'].includes(header_format)) {
-        const handle = await getMetaSampleHeaderHandle(token, header_format)
-        if (handle) {
-          headerComp.example = { header_handle: [handle] }
+      if (header_format === 'TEXT') {
+        if (!header_text || !header_text.trim()) {
+          return NextResponse.json({ error: 'Header text is required when Text Header is selected' }, { status: 400 })
         }
+        headerComp.text = header_text.trim()
+      } else if (['IMAGE', 'DOCUMENT', 'VIDEO'].includes(header_format)) {
+        const { handle, error: handleErr } = await getMetaSampleHeaderHandle(token, header_format)
+        if (!handle) {
+          return NextResponse.json(
+            { error: handleErr || `Meta requires sample media for ${header_format} headers, but upload failed.` },
+            { status: 400 }
+          )
+        }
+        headerComp.example = { header_handle: [handle] }
       }
       components.push(headerComp)
     }
@@ -346,8 +421,14 @@ export async function POST(req: NextRequest) {
     const metaData = await metaRes.json()
     if (metaData.error) {
       console.error('[templates POST error]:', metaData.error)
+      const detailedError = [
+        metaData.error.error_user_title,
+        metaData.error.error_user_msg || metaData.error.message,
+      ]
+        .filter(Boolean)
+        .join(': ')
       return NextResponse.json({ 
-        error: metaData.error.message || 'Meta rejected template creation',
+        error: detailedError || 'Meta rejected template creation',
         details: metaData.error 
       }, { status: 400 })
     }
