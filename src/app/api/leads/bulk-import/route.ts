@@ -150,8 +150,8 @@ export async function POST(req: NextRequest) {
           stage,
           assigned_to: assignedTo,
           assignment_status: assignedTo ? 'assigned' : 'unassigned',
-          updated_at: new Date().toISOString(),
-          metadata: { category, lead_type: category, source: leadObj?.item.source || 'bulk_import', crm_only: true }
+          platform: 'crm_import',
+          updated_at: new Date().toISOString()
         }
       })
 

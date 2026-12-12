@@ -51,7 +51,7 @@ export async function GET(req: NextRequest) {
 
     query = query
       .eq('org_id', orgId)
-      .or('metadata->>crm_only.is.null,metadata->>crm_only.neq.true,last_message.not.is.null')
+      .or('platform.is.null,platform.neq.crm_import,last_message.not.is.null')
 
     if (isStaffEmployee) {
       query = query.eq('assigned_to', userId)
