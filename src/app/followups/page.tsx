@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
-import { supabase } from '@/lib/supabaseClient'
+import { fetchWithAuth } from '@/lib/supabaseClient'
 import { useOrg } from '@/contexts/OrgContext'
 import ProtectedRoute from '@/components/ProtectedRoute'
 import { 
@@ -118,12 +118,7 @@ function FollowupsContent() {
 
   const fetchUsers = async () => {
     try {
-      const { data: { session } } = await supabase.auth.getSession()
-      const res = await fetch('/api/users', {
-        headers: session?.access_token
-          ? { 'Authorization': `Bearer ${session.access_token}` }
-          : {}
-      })
+      const res = await fetchWithAuth('/api/users')
       if (res.ok) {
         const data = await res.json()
         if (Array.isArray(data)) {
@@ -142,12 +137,7 @@ function FollowupsContent() {
   const fetchFollowups = async (silent = false) => {
     if (!silent) setLoading(true)
     try {
-      const { data: { session } } = await supabase.auth.getSession()
-      const res = await fetch('/api/followups', {
-        headers: session?.access_token
-          ? { 'Authorization': `Bearer ${session.access_token}` }
-          : {}
-      })
+      const res = await fetchWithAuth('/api/followups')
       if (res.ok) {
         const data = await res.json()
         setReminders(data || [])
@@ -171,13 +161,9 @@ function FollowupsContent() {
     if (!window.confirm(`Are you sure you want to cancel the followup reminder for ${reminder.conversations.name || reminder.conversations.phone_number}?`)) return
  
     try {
-      const { data: { session } } = await supabase.auth.getSession()
-      const res = await fetch('/api/leads', {
+      const res = await fetchWithAuth('/api/leads', {
         method: 'PATCH',
-        headers: { 
-          'Content-Type': 'application/json',
-          ...(session?.access_token ? { 'Authorization': `Bearer ${session.access_token}` } : {})
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           conversation_id: reminder.conversation_id,
           followup_date: null,
@@ -233,13 +219,9 @@ function FollowupsContent() {
     setSavingFollowup(true)
     try {
       const isoString = modalDate.toISOString()
-      const { data: { session } } = await supabase.auth.getSession()
-      const res = await fetch('/api/leads', {
+      const res = await fetchWithAuth('/api/leads', {
         method: 'PATCH',
-        headers: { 
-          'Content-Type': 'application/json',
-          ...(session?.access_token ? { 'Authorization': `Bearer ${session.access_token}` } : {})
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           conversation_id: selectedLeadForEdit.conversation_id,
           followup_date: isoString,
@@ -276,7 +258,7 @@ function FollowupsContent() {
     setSavingActivity(true)
     try {
       // 1. Log activity to timeline
-      await fetch('/api/lead-activities', {
+      await fetchWithAuth('/api/lead-activities', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -288,13 +270,9 @@ function FollowupsContent() {
       })
  
       // 2. Clear followup dates on lead record
-      const { data: { session } } = await supabase.auth.getSession()
-      const res = await fetch('/api/leads', {
+      const res = await fetchWithAuth('/api/leads', {
         method: 'PATCH',
-        headers: { 
-          'Content-Type': 'application/json',
-          ...(session?.access_token ? { 'Authorization': `Bearer ${session.access_token}` } : {})
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           conversation_id: selectedLeadForDone.conversation_id,
           followup_date: null,

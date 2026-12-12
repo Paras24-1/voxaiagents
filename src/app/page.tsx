@@ -2435,9 +2435,9 @@ export default function LandingPage() {
           <div className="pt-9 flex flex-col sm:flex-row items-center justify-between gap-5 text-sm sm:text-base">
             <p>© {new Date().getFullYear()} Vox AI Agents. Custom AI Solutions for Business. All rights reserved.</p>
             <div className="flex items-center gap-7">
-              <Link href="/privacy-policy.html" className="hover:text-[var(--ink)] transition-colors">
+              <a href="/privacy-policy.html" className="hover:text-[var(--ink)] transition-colors">
                 Privacy Policy
-              </Link>
+              </a>
               <Link
                 href={user ? "/dashboard" : "/login"}
                 className="font-bold text-[var(--brand)] hover:underline flex items-center gap-2 transition-colors"
