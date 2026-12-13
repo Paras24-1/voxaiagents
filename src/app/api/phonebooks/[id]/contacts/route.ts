@@ -69,30 +69,53 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       return NextResponse.json({ error: 'Phonebook not found or unauthorized' }, { status: 404 })
     }
 
-    // Deduplicate and clean phone numbers
-    const contactRows = contacts
-      .map((c: any) => {
-        let cleanPhone = String(c.phone || '').replace(/\D/g, '')
-        if (cleanPhone.length === 10 && /^[6789]/.test(cleanPhone)) {
-          cleanPhone = '91' + cleanPhone
-        }
-        return {
+    // Deduplicate and clean phone numbers within payload
+    const dedupedMap = new Map<string, { phonebook_id: string; phone: string; name: string; variables: any }>()
+    for (const c of contacts) {
+      let cleanPhone = String(c.phone || '').replace(/\D/g, '')
+      if (cleanPhone.length === 10 && /^[6789]/.test(cleanPhone)) {
+        cleanPhone = '91' + cleanPhone
+      }
+      if (cleanPhone.length >= 10 && !dedupedMap.has(cleanPhone)) {
+        dedupedMap.set(cleanPhone, {
           phonebook_id: phonebookId,
           phone: cleanPhone,
           name: c.name || '',
           variables: c.variables || {}
-        }
-      })
-      .filter((c: any) => c.phone.length >= 10) // Keep only valid length numbers
+        })
+      }
+    }
+    const contactRows = Array.from(dedupedMap.values())
 
     if (contactRows.length === 0) {
       return NextResponse.json({ error: 'No valid contacts provided' }, { status: 400 })
     }
 
+    // Fetch existing phone numbers in this phonebook to prevent duplicates
+    const existingPhones = new Set<string>()
+    const incomingPhones = contactRows.map((c) => c.phone)
+    const LOOKUP_CHUNK = 500
+    for (let i = 0; i < incomingPhones.length; i += LOOKUP_CHUNK) {
+      const phoneChunk = incomingPhones.slice(i, i + LOOKUP_CHUNK)
+      const { data: existingRows, error: lookupErr } = await supabaseAdmin
+        .from('phonebook_contacts')
+        .select('phone')
+        .eq('phonebook_id', phonebookId)
+        .in('phone', phoneChunk)
+
+      if (lookupErr) throw lookupErr
+      existingRows?.forEach((r: any) => {
+        if (r.phone) existingPhones.add(String(r.phone))
+      })
+    }
+
+    const newRows = contactRows.filter((c) => !existingPhones.has(c.phone))
+    const skippedDuplicates = contactRows.length - newRows.length
+
     // Batch insert in chunks of 500 to prevent statement timeouts and payload size limits
     const CHUNK_SIZE = 500
-    for (let i = 0; i < contactRows.length; i += CHUNK_SIZE) {
-      const chunk = contactRows.slice(i, i + CHUNK_SIZE)
+    for (let i = 0; i < newRows.length; i += CHUNK_SIZE) {
+      const chunk = newRows.slice(i, i + CHUNK_SIZE)
       const { error } = await supabaseAdmin
         .from('phonebook_contacts')
         .insert(chunk)
@@ -100,7 +123,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       if (error) throw error
     }
 
-    return NextResponse.json({ success: true, count: contactRows.length })
+    return NextResponse.json({ success: true, count: newRows.length, skippedDuplicates })
   } catch (err: any) {
     return NextResponse.json({ error: err.message || String(err) }, { status: 500 })
   }

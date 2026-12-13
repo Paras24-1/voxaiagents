@@ -14,11 +14,12 @@ import {
   FileText,
   ChevronRight,
   ShieldCheck,
-  UserCheck
+  UserCheck,
+  BookOpen
 } from 'lucide-react'
 import Papa from 'papaparse'
 import * as XLSX from 'xlsx'
-import { supabase } from '@/lib/supabaseClient'
+import { supabase, fetchWithAuth } from '@/lib/supabaseClient'
 
 interface BulkImportLeadsModalProps {
   isOpen: boolean
@@ -63,14 +64,34 @@ export default function BulkImportLeadsModal({
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>('')
   const [employees, setEmployees] = useState<{ id: string; name: string; email: string; role: string }[]>([])
 
+  // Optional Phonebook Sync State
+  const [saveToPhonebook, setSaveToPhonebook] = useState(false)
+  const [phonebookMode, setPhonebookMode] = useState<'existing' | 'new'>('new')
+  const [phonebooks, setPhonebooks] = useState<any[]>([])
+  const [selectedPhonebookId, setSelectedPhonebookId] = useState<string>('')
+  const [newPhonebookName, setNewPhonebookName] = useState<string>('')
+  const [phonebookResultMsg, setPhonebookResultMsg] = useState<string | null>(null)
+
   useEffect(() => {
     if (isOpen) {
+      setPhonebookResultMsg(null)
       fetch('/api/users')
         .then(r => r.json())
         .then(data => {
           if (Array.isArray(data)) {
             const staff = data.filter((u: any) => u.role === 'employee' || u.role === 'admin' || u.role === 'owner')
             setEmployees(staff)
+          }
+        })
+        .catch(() => {})
+
+      fetchWithAuth('/api/phonebooks')
+        .then(r => r.json())
+        .then(data => {
+          const list = Array.isArray(data) ? data : []
+          setPhonebooks(list)
+          if (list.length > 0) {
+            setSelectedPhonebookId(prev => prev || list[0].id)
           }
         })
         .catch(() => {})
@@ -334,6 +355,64 @@ export default function BulkImportLeadsModal({
 
       const percent = Math.min(100, Math.round(((i + batch.length) / totalCount) * 100))
       setProgressPercent(percent)
+    }
+
+    // Optionally save imported leads directly into a new or existing Phonebook
+    if (saveToPhonebook) {
+      try {
+        let pbId = selectedPhonebookId
+        let pbName = phonebooks.find(p => p.id === selectedPhonebookId)?.name || ''
+
+        if (phonebookMode === 'new') {
+          const trimmedName = newPhonebookName.trim() || fileName.replace(/\.[^.]+$/, '') || `Imported Leads - ${new Date().toLocaleDateString()}`
+          const createRes = await fetchWithAuth('/api/phonebooks', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: trimmedName })
+          })
+          if (createRes.ok) {
+            const created = await createRes.json()
+            pbId = created.id
+            pbName = created.name || trimmedName
+          }
+        }
+
+        if (pbId) {
+          const pbContacts = leadsToUpload
+            .map((l) => {
+              const phone = cleanPhoneLocal(l.phone_number)
+              if (phone.length < 10) return null
+              const variables: Record<string, string> = {}
+              if (l.stage) variables.stage = String(l.stage)
+              if (l.osmo_category) variables.category = String(l.osmo_category)
+              if (l.state) variables.state = String(l.state)
+              return {
+                phone,
+                name: String(l.name || ''),
+                variables
+              }
+            })
+            .filter(Boolean)
+
+          if (pbContacts.length > 0) {
+            const pbRes = await fetchWithAuth(`/api/phonebooks/${pbId}/contacts`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ contacts: pbContacts })
+            })
+            if (pbRes.ok) {
+              const pbData = await pbRes.json()
+              const added = pbData.count ?? pbContacts.length
+              const skipped = pbData.skippedDuplicates || 0
+              setPhonebookResultMsg(
+                `Saved ${added} contact${added === 1 ? '' : 's'} to "${pbName}" phonebook${skipped > 0 ? ` (${skipped} duplicate${skipped === 1 ? '' : 's'} skipped)` : ''}.`
+              )
+            }
+          }
+        }
+      } catch (err) {
+        console.error('Failed to save imported leads to phonebook:', err)
+      }
     }
 
     setImportSummary({
@@ -667,6 +746,80 @@ export default function BulkImportLeadsModal({
                     </div>
                   )}
                 </div>
+
+                {/* Also Add to Phonebook (Optional) */}
+                <div className="p-4 rounded-xl bg-slate-950/70 border border-emerald-500/30 space-y-3 col-span-1 md:col-span-2">
+                  <label className="flex items-center justify-between cursor-pointer">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-emerald-400">
+                      <BookOpen className="w-4 h-4 text-emerald-400" />
+                      <span>Also Save Imported Leads to a Phonebook</span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={saveToPhonebook}
+                      onChange={(e) => {
+                        const checked = e.target.checked
+                        setSaveToPhonebook(checked)
+                        if (checked && !newPhonebookName && fileName) {
+                          setNewPhonebookName(fileName.replace(/\.[^.]+$/, ''))
+                        }
+                      }}
+                      className="w-4 h-4 rounded accent-emerald-500 cursor-pointer"
+                    />
+                  </label>
+
+                  {saveToPhonebook && (
+                    <div className="space-y-2.5 pt-1">
+                      <div className="grid grid-cols-2 gap-2 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => setPhonebookMode('new')}
+                          className={`py-2 px-3 rounded-lg font-semibold border transition-all cursor-pointer ${
+                            phonebookMode === 'new'
+                              ? 'bg-emerald-600/20 border-emerald-500 text-emerald-300'
+                              : 'bg-slate-900 border-slate-800 text-slate-400 hover:bg-slate-800'
+                          }`}
+                        >
+                          + Create New Phonebook
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPhonebookMode('existing')}
+                          disabled={phonebooks.length === 0}
+                          className={`py-2 px-3 rounded-lg font-semibold border transition-all cursor-pointer disabled:opacity-40 ${
+                            phonebookMode === 'existing'
+                              ? 'bg-emerald-600/20 border-emerald-500 text-emerald-300'
+                              : 'bg-slate-900 border-slate-800 text-slate-400 hover:bg-slate-800'
+                          }`}
+                        >
+                          Existing Phonebook ({phonebooks.length})
+                        </button>
+                      </div>
+
+                      {phonebookMode === 'new' ? (
+                        <input
+                          type="text"
+                          value={newPhonebookName}
+                          onChange={(e) => setNewPhonebookName(e.target.value)}
+                          placeholder="Enter new phonebook name (e.g. April Leads)"
+                          className="w-full px-3 py-2 text-xs rounded-lg bg-slate-900 border border-emerald-500/40 text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                        />
+                      ) : (
+                        <select
+                          value={selectedPhonebookId}
+                          onChange={(e) => setSelectedPhonebookId(e.target.value)}
+                          className="w-full px-3 py-2 text-xs rounded-lg bg-slate-900 border border-emerald-500/40 text-slate-100 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                        >
+                          {phonebooks.map((pb) => (
+                            <option key={pb.id} value={pb.id}>
+                              {pb.name} ({pb.contact_count ?? pb.contacts_count ?? 0} contacts)
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -826,6 +979,13 @@ export default function BulkImportLeadsModal({
                   </div>
                 </div>
               </div>
+
+              {phonebookResultMsg && (
+                <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs font-semibold text-emerald-300 flex items-center gap-2">
+                  <BookOpen className="w-4 h-4 shrink-0 text-emerald-400" />
+                  <span>{phonebookResultMsg}</span>
+                </div>
+              )}
 
               {/* Error Log if any */}
               {importErrors.length > 0 && (
