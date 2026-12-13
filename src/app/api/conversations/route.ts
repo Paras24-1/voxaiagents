@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin, getUserProfile } from '@/lib/supabase'
-import { fetchUnifiedOsmoContacts } from '@/lib/osmoPhonebooks'
+import { fetchUnifiedOsmoContacts, cleanPhone } from '@/lib/osmoPhonebooks'
 import { formatLeadSerialNumber } from '@/lib/leadUtils'
 
 export const dynamic = 'force-dynamic'
@@ -141,6 +141,19 @@ export async function GET(req: NextRequest) {
         lead: leadObj || null
       }
     })
+
+    // Deduplicate conversations that share the same normalized phone (e.g. legacy +91... vs 91...)
+    {
+      const seenKeys = new Set<string>()
+      enrichedData = enrichedData.filter((conv: any) => {
+        if (conv.platform === 'instagram' || !conv.phone_number) return true
+        const key = cleanPhone(conv.phone_number) || conv.phone_number.replace(/\D/g, '')
+        if (!key) return true
+        if (seenKeys.has(key)) return false
+        seenKeys.add(key)
+        return true
+      })
+    }
 
     // Fallback: for conversations missing a joined lead, check if a lead exists by phone number (in chunks of 50 to prevent URI length limits)
     try {

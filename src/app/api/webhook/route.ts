@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase'
-import { isOsmoOrg, syncOsmoPhonebooks, invalidateUnifiedCache } from '@/lib/osmoPhonebooks'
+import { isOsmoOrg, syncOsmoPhonebooks, invalidateUnifiedCache, cleanPhone } from '@/lib/osmoPhonebooks'
 import { recalcCampaign } from '@/lib/campaigns'
 
 // In-memory caching layer to eliminate repeated database queries during webhook traffic bursts
@@ -443,20 +443,37 @@ export async function POST(req: NextRequest) {
     const timestamp   = new Date()
     const msgText     = (parsedMessage && parsedMessage.trim()) ? parsedMessage : (parsedMediaType ? `[Received ${parsedMediaType}]` : '[Message]')
     
-    // Remap for the rest of the function
-    const phone_number = parsedPhone
+    // Remap for the rest of the function (normalize WhatsApp phone numbers so +91 / 91 / 10-digit never create duplicates)
+    const platform = parsedPlatform
+    const phone_number = platform === 'instagram' ? parsedPhone : (cleanPhone(parsedPhone) || parsedPhone)
     const direction = parsedDirection
     const media_url = parsedMediaUrl
     const media_type = parsedMediaType
-    const platform = parsedPlatform
 
     // 1. Check if conversation already exists
-    const { data: existing } = await supabaseAdmin
+    let { data: existing } = await supabaseAdmin
       .from('conversations')
-      .select('id, assigned_to, unread_count, is_blocked, ai_mode')
+      .select('id, phone_number, assigned_to, unread_count, is_blocked, ai_mode')
       .eq('phone_number', phone_number)
       .eq('org_id', orgId)
       .maybeSingle()
+
+    if (!existing && platform !== 'instagram') {
+      const last10 = phone_number.replace(/\D/g, '').slice(-10)
+      if (last10.length === 10) {
+        const { data: fuzzyMatches } = await supabaseAdmin
+          .from('conversations')
+          .select('id, phone_number, assigned_to, unread_count, is_blocked, ai_mode')
+          .eq('org_id', orgId)
+          .neq('platform', 'instagram')
+          .ilike('phone_number', `%${last10}`)
+          .order('updated_at', { ascending: false })
+          .limit(1)
+        if (fuzzyMatches && fuzzyMatches.length > 0) {
+          existing = fuzzyMatches[0]
+        }
+      }
+    }
 
     if (existing?.is_blocked) {
       console.log(`[webhook] Ignored message from blocked number ${phone_number}`)
@@ -484,7 +501,7 @@ export async function POST(req: NextRequest) {
       .from('conversations')
       .upsert(
         {
-          phone_number,
+          phone_number: existing?.phone_number || phone_number,
           name: contactName,
           last_message: msgText,
           org_id: orgId,

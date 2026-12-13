@@ -898,7 +898,18 @@ const ConversationItem = React.memo(function ConversationItem({
   const initials = (conv.name || conv.phone_number || 'U')
     .split(' ').map((n) => n[0]).join('').toUpperCase().slice(0, 2)
 
-  const timeAgo = formatDistanceToNow(new Date(conv.updated_at), { addSuffix: true })
+  const timeAgoFull = formatDistanceToNow(new Date(conv.updated_at), { addSuffix: true })
+  const timeAgo = (() => {
+    const diffMs = Math.max(0, Date.now() - new Date(conv.updated_at).getTime())
+    const mins = Math.floor(diffMs / 60000)
+    if (mins < 1) return 'now'
+    if (mins < 60) return `${mins}m`
+    const hrs = Math.floor(mins / 60)
+    if (hrs < 24) return `${hrs}h`
+    const days = Math.floor(hrs / 24)
+    if (days < 7) return `${days}d`
+    return new Date(conv.updated_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
+  })()
 
   const assignedEmployee = employees.find(e => e.id === conv.assigned_to)
 
@@ -945,20 +956,13 @@ const ConversationItem = React.memo(function ConversationItem({
 
       {/* Main Details (WhatsApp-Style) */}
       <div className="flex-1 min-w-0 pr-1">
-        <div className="flex items-center gap-1.5">
-          <span className={`text-sm font-bold truncate transition-colors ${isSelected ? 'text-emerald-900 dark:text-emerald-200' : 'text-gray-900 dark:text-white group-hover:text-emerald-600 dark:group-hover:text-emerald-400'}`}>
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span
+            title={conv.name || conv.phone_number}
+            className={`text-sm font-bold truncate transition-colors ${isSelected ? 'text-emerald-900 dark:text-emerald-200' : 'text-gray-900 dark:text-white group-hover:text-emerald-600 dark:group-hover:text-emerald-400'}`}
+          >
             {conv.name || conv.phone_number}
           </span>
-          {(() => {
-            const leadObj = Array.isArray((conv as any).leads) ? (conv as any).leads[0] : (conv as any).leads || (conv as any).lead || {}
-            const serial = formatLeadSerialNumber(leadObj.id || leadObj.serial_number ? leadObj : null)
-            if (!serial) return null
-            return (
-              <span className="text-[10px] font-mono font-semibold px-1 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/60 shrink-0">
-                #{serial}
-              </span>
-            )
-          })()}
           {conv.platform === 'instagram' && (
             <span className="text-[9px] font-extrabold px-1.5 py-0.2 rounded-md uppercase bg-pink-100 text-pink-700 dark:bg-pink-950/50 dark:text-pink-300 shrink-0">
               IG
@@ -1004,6 +1008,17 @@ const ConversationItem = React.memo(function ConversationItem({
             )
           })()}
 
+          {(() => {
+            const leadObj = Array.isArray((conv as any).leads) ? (conv as any).leads[0] : (conv as any).leads || (conv as any).lead || {}
+            const serial = formatLeadSerialNumber(leadObj.id || leadObj.serial_number ? leadObj : null)
+            if (!serial) return null
+            return (
+              <span className="text-[9px] font-mono font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/60 shrink-0">
+                #{serial}
+              </span>
+            )
+          })()}
+
           {assignedEmployee && (
             <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded-md uppercase tracking-wider bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300 border border-blue-200/50 truncate shrink-0">
               👤 {assignedEmployee.name.split(' ')[0]}
@@ -1014,10 +1029,13 @@ const ConversationItem = React.memo(function ConversationItem({
       </div>
 
       {/* Right Column: Time & Unread Badge (Never overlaps name or text) */}
-      <div className="shrink-0 flex flex-col items-end justify-between self-stretch py-0.5 select-none min-w-[50px]">
-        <span className={`text-[11px] font-medium transition-colors ${
-          (conv.unread_count || 0) > 0 ? 'text-emerald-600 dark:text-emerald-400 font-bold' : 'text-gray-400 dark:text-gray-500'
-        }`}>
+      <div className="shrink-0 flex flex-col items-end justify-between self-stretch py-0.5 select-none min-w-[32px]">
+        <span
+          title={timeAgoFull}
+          className={`text-[11px] font-medium whitespace-nowrap transition-colors ${
+            (conv.unread_count || 0) > 0 ? 'text-emerald-600 dark:text-emerald-400 font-bold' : 'text-gray-400 dark:text-gray-500'
+          }`}
+        >
           {timeAgo}
         </span>
 
