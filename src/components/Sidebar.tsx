@@ -11,7 +11,7 @@ import SettingsPanel from '@/components/admin/SettingsPanel'
 import { supabase } from '@/lib/supabaseClient'
 import { 
   Menu, X, BarChart2, MessageSquare, Calendar, Users, 
-  Send, Sun, Moon, Settings, LogOut, Package, PhoneCall, ShoppingBag, Mail, Shield, MessageCircle, Globe, GitBranch, Brain, Sparkles, Megaphone
+  Send, Sun, Moon, Settings, LogOut, Package, PhoneCall, ShoppingBag, Mail, Shield, MessageCircle, Globe, GitBranch, Brain, Sparkles, Megaphone, Share2
 } from 'lucide-react'
 
 export default function Sidebar() {
@@ -132,6 +132,12 @@ export default function Sidebar() {
       name: 'Meta Ads',
       href: '/ads',
       icon: Megaphone,
+      visible: !isVoiceOnly && isAdmin
+    },
+    {
+      name: 'Social Posts',
+      href: '/social',
+      icon: Share2,
       visible: !isVoiceOnly && isAdmin
     },
     {
