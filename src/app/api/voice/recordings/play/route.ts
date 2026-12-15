@@ -9,8 +9,10 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Missing parameter: url' }, { status: 400 })
     }
 
-    // SSRF protection: only allow streaming from Vobiz media storage domain
-    if (!url.startsWith('https://media.vobiz.ai/')) {
+    // SSRF protection: only allow streaming from Plivo or legacy Vobiz media storage domains
+    const isPlivoMedia = url.startsWith('https://media.plivo.com/')
+    const isVobizMedia = url.startsWith('https://media.vobiz.ai/')
+    if (!isPlivoMedia && !isVobizMedia) {
       return NextResponse.json({ error: 'Invalid media URL domain' }, { status: 400 })
     }
 
@@ -19,12 +21,26 @@ export async function GET(req: NextRequest) {
     // Forward Range header from browser so audio scrubbing works
     const rangeHeader = req.headers.get('range')
 
-    // Fetch the call recording from Vobiz with credentials
+    const authHeaders: Record<string, string> = isPlivoMedia
+      ? {
+          Authorization:
+            'Basic ' +
+            Buffer.from(
+              `${process.env.PLIVO_AUTH_ID || ''}:${process.env.PLIVO_AUTH_TOKEN || ''}`
+            ).toString('base64'),
+        }
+      : {
+          'X-Auth-ID': process.env.VOBIZ_AUTH_ID || 'MA_937EKWJ9',
+          'X-Auth-Token':
+            process.env.VOBIZ_AUTH_TOKEN ||
+            'rxkkt1fCSffzmiXybX0aN3BoD229NrKuSLa10IXQ3qGIhCW6PtigpByD6kmZZAoh',
+        }
+
+    // Fetch the call recording with provider credentials
     const response = await fetch(url, {
       method: 'GET',
       headers: {
-        'X-Auth-ID': 'MA_937EKWJ9',
-        'X-Auth-Token': 'rxkkt1fCSffzmiXybX0aN3BoD229NrKuSLa10IXQ3qGIhCW6PtigpByD6kmZZAoh',
+        ...authHeaders,
         ...(rangeHeader ? { Range: rangeHeader } : {})
       }
     })

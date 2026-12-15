@@ -2491,6 +2491,85 @@ wss.on('connection', async (ws, request) => {
   let isSetupComplete = false;
   let isGreetingSent = false;
 
+  // 20ms pacer for Plivo playAudio (8kHz mu-law = 160 bytes per 20ms frame)
+  const PLIVO_FRAME_BYTES = 160;
+  let plivoAudioQueue = Buffer.alloc(0);
+  let plivoPacerTimer = null;
+  let plivoNextTickAt = 0;
+
+  const stopPlivoPacer = () => {
+    if (plivoPacerTimer) {
+      clearTimeout(plivoPacerTimer);
+      plivoPacerTimer = null;
+    }
+  };
+
+  const flushPlivoQueue = () => {
+    plivoAudioQueue = Buffer.alloc(0);
+    stopPlivoPacer();
+  };
+
+  const pumpPlivoAudio = () => {
+    plivoPacerTimer = null;
+    if (ws.readyState !== WebSocket.OPEN || plivoAudioQueue.length === 0) {
+      return;
+    }
+
+    const now = Date.now();
+    if (!plivoNextTickAt) plivoNextTickAt = now;
+
+    // Send up to 2 frames if event loop drifted slightly, to stay synchronized without flooding
+    let sent = 0;
+    while (plivoAudioQueue.length >= PLIVO_FRAME_BYTES && sent < 2) {
+      const frame = plivoAudioQueue.subarray(0, PLIVO_FRAME_BYTES);
+      plivoAudioQueue = plivoAudioQueue.subarray(PLIVO_FRAME_BYTES);
+      ws.send(JSON.stringify({
+        event: 'playAudio',
+        media: {
+          contentType: 'audio/x-mulaw',
+          sampleRate: 8000,
+          payload: frame.toString('base64')
+        }
+      }));
+      plivoNextTickAt += 20;
+      sent++;
+    }
+
+    // Flush trailing partial frame (<160 bytes) if no more full frames remain
+    if (plivoAudioQueue.length > 0 && plivoAudioQueue.length < PLIVO_FRAME_BYTES && sent === 0) {
+      const padded = Buffer.alloc(PLIVO_FRAME_BYTES, 0xff); // 0xff = mu-law silence
+      plivoAudioQueue.copy(padded);
+      plivoAudioQueue = Buffer.alloc(0);
+      ws.send(JSON.stringify({
+        event: 'playAudio',
+        media: {
+          contentType: 'audio/x-mulaw',
+          sampleRate: 8000,
+          payload: padded.toString('base64')
+        }
+      }));
+      plivoNextTickAt += 20;
+    }
+
+    if (plivoAudioQueue.length > 0) {
+      const delay = Math.max(4, plivoNextTickAt - Date.now());
+      plivoPacerTimer = setTimeout(pumpPlivoAudio, delay);
+    } else {
+      plivoNextTickAt = 0;
+    }
+  };
+
+  const enqueuePlivoAudio = (mulawBuffer) => {
+    if (!mulawBuffer || mulawBuffer.length === 0) return;
+    plivoAudioQueue = Buffer.concat([plivoAudioQueue, mulawBuffer]);
+    if (!plivoPacerTimer) {
+      plivoNextTickAt = Date.now();
+      pumpPlivoAudio();
+    }
+  };
+
+  ws.on('close', flushPlivoQueue);
+
   const triggerGreeting = () => {
     if (isGreetingSent) return;
     if (isSetupComplete && streamSid) {
@@ -2537,7 +2616,7 @@ wss.on('connection', async (ws, request) => {
     await dbLookupPromise;
     
     const parsedTemp = Number(agentConfig.temperature);
-    const silenceMs = Math.max(350, Math.min(1200, Number(agentConfig.silence_detection) || 500));
+    const silenceMs = Math.max(300, Math.min(1200, Number(agentConfig.silence_detection) || 400));
     const generationConfig = {
       responseModalities: ["AUDIO"],
       ...(Number.isFinite(parsedTemp) ? { temperature: Math.max(0, Math.min(2, parsedTemp)) } : {}),
@@ -2560,9 +2639,9 @@ wss.on('connection', async (ws, request) => {
         realtimeInputConfig: {
           automaticActivityDetection: {
             disabled: false,
-            prefixPaddingMs: 100,
+            prefixPaddingMs: 150,
             silenceDurationMs: silenceMs,
-            startOfSpeechSensitivity: "START_SENSITIVITY_HIGH",
+            startOfSpeechSensitivity: "START_SENSITIVITY_LOW",
             endOfSpeechSensitivity: "END_SENSITIVITY_HIGH"
           },
           activityHandling: "START_OF_ACTIVITY_INTERRUPTS"
@@ -2834,18 +2913,10 @@ wss.on('connection', async (ws, request) => {
                 console.log(`[Plivo Transfer] Call ${callSid} redirected successfully to ${targetNumber}`);
                 success = true;
               } else if (pathname.startsWith('/plivo-stream')) {
-              // Plivo needs 8kHz mu-law — downsample Gemini's 24kHz PCM
+              // Plivo needs 8kHz mu-law paced in steady 20ms (160-byte) frames
               const pcm24Buffer = Buffer.from(base64Audio, 'base64');
               const mulawBuffer = pcm24ToMulaw(pcm24Buffer);
-              const plivoResponse = {
-                event: 'playAudio',
-                media: {
-                  contentType: 'audio/x-mulaw',
-                  sampleRate: 8000,
-                  payload: mulawBuffer.toString('base64')
-                }
-              };
-              ws.send(JSON.stringify(plivoResponse));
+              enqueuePlivoAudio(mulawBuffer);
             } else if (pathname === '/webRTC-stream') {
                 // WebRTC Simulator transfer
                 ws.send(JSON.stringify({
@@ -3086,7 +3157,10 @@ wss.on('connection', async (ws, request) => {
         console.log(`[Gemini] Barge-in detected (interrupted). Flushing outbound audio buffer for ${pathname}`);
         if (pathname === '/media-stream' && streamSid) {
           ws.send(JSON.stringify({ event: 'clear', streamSid }));
-        } else if ((pathname.startsWith('/vobiz-stream') || pathname.startsWith('/plivo-stream')) && streamSid) {
+        } else if (pathname.startsWith('/plivo-stream')) {
+          flushPlivoQueue();
+          ws.send(JSON.stringify({ event: 'clearAudio', ...(streamSid ? { streamId: streamSid } : {}) }));
+        } else if (pathname.startsWith('/vobiz-stream') && streamSid) {
           ws.send(JSON.stringify({ event: 'clearAudio', streamId: streamSid }));
         } else if (pathname === '/webRTC-stream') {
           ws.send(JSON.stringify({ event: 'clear' }));
@@ -3125,18 +3199,10 @@ wss.on('connection', async (ws, request) => {
               };
               ws.send(JSON.stringify(vobizResponse));
             } else if (pathname.startsWith('/plivo-stream')) {
-              // Plivo needs 8kHz mu-law — downsample Gemini's 24kHz PCM
+              // Plivo needs 8kHz mu-law paced in steady 20ms (160-byte) frames
               const pcm24Buffer = Buffer.from(base64Audio, 'base64');
               const mulawBuffer = pcm24ToMulaw(pcm24Buffer);
-              const plivoResponse = {
-                event: 'playAudio',
-                media: {
-                  contentType: 'audio/x-mulaw',
-                  sampleRate: 8000,
-                  payload: mulawBuffer.toString('base64')
-                }
-              };
-              ws.send(JSON.stringify(plivoResponse));
+              enqueuePlivoAudio(mulawBuffer);
             } else if (pathname === '/webRTC-stream') {
               // Browser WebRTC: send raw Gemini 24kHz PCM — browser plays it natively
               ws.send(JSON.stringify({

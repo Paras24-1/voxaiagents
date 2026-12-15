@@ -219,7 +219,7 @@ function VoiceUpgradePaywall({ orgName }: { orgName: string }) {
             Unlock Multilingual Voice AI Autopilots
           </h2>
           <p className="text-xs text-gray-500 dark:text-gray-400 max-w-md mx-auto leading-relaxed">
-            Elevate {orgName}&apos;s customer acquisition. Connect Twilio/Vobiz phone lines directly to a voice assistant that speaks Hindi, Marathi, and English fluently.
+            Elevate {orgName}&apos;s customer acquisition. Connect Plivo/Twilio phone lines directly to a voice assistant that speaks Hindi, Marathi, and English fluently.
           </p>
         </div>
 
