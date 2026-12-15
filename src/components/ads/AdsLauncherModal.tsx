@@ -135,6 +135,8 @@ export default function AdsLauncherModal({
 
   // Step 3: Creative & Copy
   const [pages, setPages] = useState<PageOption[]>([])
+  const [loadingPages, setLoadingPages] = useState(false)
+  const [pagesWarning, setPagesWarning] = useState('')
   const [pixels, setPixels] = useState<PixelOption[]>([])
   const [pageId, setPageId] = useState('')
   const [pixelId, setPixelId] = useState('')
@@ -157,35 +159,46 @@ export default function AdsLauncherModal({
     return session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}
   }, [])
 
+  const loadPagesAndPixels = useCallback(async () => {
+    if (!accountId) return
+    setLoadingPages(true)
+    setPagesWarning('')
+    try {
+      const headers = await getAuthHeaders()
+      const [pagesRes, pixelsRes] = await Promise.all([
+        fetch(`/api/meta-ads/assets?type=pages&accountId=${encodeURIComponent(accountId)}`, {
+          headers,
+        }),
+        fetch(`/api/meta-ads/assets?type=pixels&accountId=${encodeURIComponent(accountId)}`, {
+          headers,
+        }),
+      ])
+      const pagesData = await pagesRes.json()
+      const pixelsData = await pixelsRes.json()
+      if (pagesRes.ok && Array.isArray(pagesData.pages)) {
+        setPages(pagesData.pages)
+        if (pagesData.pages.length > 0 && !pageId) {
+          setPageId(pagesData.pages[0].id)
+        }
+        if (pagesData.pages.length === 0 && pagesData.warning) {
+          setPagesWarning(pagesData.warning)
+        }
+      }
+      if (pixelsRes.ok && Array.isArray(pixelsData.pixels)) {
+        setPixels(pixelsData.pixels)
+      }
+    } catch {
+      // Non-blocking; user can still enter Page ID manually
+    } finally {
+      setLoadingPages(false)
+    }
+  }, [accountId, getAuthHeaders, pageId])
+
   // Load Pages and Pixels when modal opens
   useEffect(() => {
     if (!open || !accountId) return
-    const loadAssets = async () => {
-      try {
-        const headers = await getAuthHeaders()
-        const [pagesRes, pixelsRes] = await Promise.all([
-          fetch('/api/meta-ads/assets?type=pages', { headers }),
-          fetch(`/api/meta-ads/assets?type=pixels&accountId=${encodeURIComponent(accountId)}`, {
-            headers,
-          }),
-        ])
-        const pagesData = await pagesRes.json()
-        const pixelsData = await pixelsRes.json()
-        if (pagesRes.ok && Array.isArray(pagesData.pages)) {
-          setPages(pagesData.pages)
-          if (pagesData.pages.length > 0 && !pageId) {
-            setPageId(pagesData.pages[0].id)
-          }
-        }
-        if (pixelsRes.ok && Array.isArray(pixelsData.pixels)) {
-          setPixels(pixelsData.pixels)
-        }
-      } catch {
-        // Non-blocking; user can still enter Page ID manually
-      }
-    }
-    loadAssets()
-  }, [open, accountId, getAuthHeaders, pageId])
+    loadPagesAndPixels()
+  }, [open, accountId, loadPagesAndPixels])
 
   const handleSearchInterests = async () => {
     if (!interestQuery.trim()) return
@@ -682,7 +695,18 @@ export default function AdsLauncherModal({
               {/* Form */}
               <div className="lg:col-span-3 space-y-4">
                 <div>
-                  <label className="block text-xs font-semibold mb-1.5">Facebook Page</label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-xs font-semibold">Facebook Page</label>
+                    <button
+                      type="button"
+                      onClick={loadPagesAndPixels}
+                      disabled={loadingPages}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${loadingPages ? 'animate-spin' : ''}`} />
+                      {loadingPages ? 'Fetching...' : 'Refresh Pages'}
+                    </button>
+                  </div>
                   {pages.length > 0 ? (
                     <select
                       value={pageId}
@@ -696,13 +720,26 @@ export default function AdsLauncherModal({
                       ))}
                     </select>
                   ) : (
-                    <input
-                      type="text"
-                      value={pageId}
-                      onChange={(e) => setPageId(e.target.value)}
-                      placeholder="Enter Facebook Page ID (e.g. 10459...)"
-                      className="w-full px-3.5 py-2.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
-                    />
+                    <>
+                      <input
+                        type="text"
+                        value={pageId}
+                        onChange={(e) => setPageId(e.target.value)}
+                        placeholder={
+                          loadingPages
+                            ? 'Fetching Facebook Pages...'
+                            : 'Enter Facebook Page ID (e.g. 10459...)'
+                        }
+                        className="w-full px-3.5 py-2.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+                      />
+                      {!loadingPages && (
+                        <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                          {pagesWarning
+                            ? `Could not auto-fetch pages (${pagesWarning}). Assign a Page to your System User or paste the Page ID above.`
+                            : 'No Pages returned for this token. Assign a Facebook Page in Business Settings → System Users → Assign Assets, or paste the Page ID above.'}
+                        </p>
+                      )}
+                    </>
                   )}
                 </div>
 
