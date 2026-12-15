@@ -6,6 +6,7 @@ import { supabase } from '@/lib/supabaseClient'
 import { useOrg } from '@/contexts/OrgContext'
 import Sidebar from '@/components/Sidebar'
 import AdsLauncherModal from '@/components/ads/AdsLauncherModal'
+import SocialPostModal from '@/components/ads/SocialPostModal'
 import {
   Megaphone,
   RefreshCw,
@@ -25,6 +26,7 @@ import {
   Key,
   ExternalLink,
   Rocket,
+  Send,
 } from 'lucide-react'
 import {
   ResponsiveContainer,
@@ -167,6 +169,7 @@ export default function MetaAdsManagerPage() {
   const [budgetInput, setBudgetInput] = useState('')
   const [savingBudget, setSavingBudget] = useState(false)
   const [launcherOpen, setLauncherOpen] = useState(false)
+  const [socialPostOpen, setSocialPostOpen] = useState(false)
 
   useEffect(() => {
     if (!authLoading && !profile) router.push('/login')
@@ -478,6 +481,15 @@ export default function MetaAdsManagerPage() {
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${dataLoading ? 'animate-spin' : ''}`} />
                 Refresh
+              </button>
+
+              <button
+                onClick={() => setSocialPostOpen(true)}
+                disabled={!accountId}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition-colors disabled:opacity-50"
+              >
+                <Send className="w-3.5 h-3.5" />
+                FB / IG Post
               </button>
 
               <button
@@ -904,6 +916,12 @@ export default function MetaAdsManagerPage() {
         currency={currency}
         onClose={() => setLauncherOpen(false)}
         onLaunched={() => fetchInsights()}
+      />
+
+      <SocialPostModal
+        open={socialPostOpen}
+        accountId={accountId}
+        onClose={() => setSocialPostOpen(false)}
       />
     </div>
   )

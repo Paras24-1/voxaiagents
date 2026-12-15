@@ -19,6 +19,7 @@ interface LaunchPayload {
   ageMin: number
   ageMax: number
   gender?: 'ALL' | 'MEN' | 'WOMEN'
+  placements?: 'ALL' | 'FACEBOOK' | 'INSTAGRAM'
   interests?: Array<{ id: string; name: string }>
   pageId: string
   pixelId?: string
@@ -113,6 +114,11 @@ export async function POST(req: NextRequest) {
 
     if (body.gender === 'MEN') targeting.genders = [1]
     if (body.gender === 'WOMEN') targeting.genders = [2]
+    if (body.placements === 'FACEBOOK') {
+      targeting.publisher_platforms = ['facebook']
+    } else if (body.placements === 'INSTAGRAM') {
+      targeting.publisher_platforms = ['instagram']
+    }
     if (body.interests && body.interests.length > 0) {
       targeting.flexible_spec = [
         {

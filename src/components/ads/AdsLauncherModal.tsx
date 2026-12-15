@@ -129,6 +129,7 @@ export default function AdsLauncherModal({
   const [ageMin, setAgeMin] = useState(18)
   const [ageMax, setAgeMax] = useState(55)
   const [gender, setGender] = useState<'ALL' | 'MEN' | 'WOMEN'>('ALL')
+  const [placements, setPlacements] = useState<'ALL' | 'FACEBOOK' | 'INSTAGRAM'>('ALL')
   const [interestQuery, setInterestQuery] = useState('')
   const [interestResults, setInterestResults] = useState<InterestOption[]>([])
   const [searchingInterests, setSearchingInterests] = useState(false)
@@ -355,6 +356,7 @@ export default function AdsLauncherModal({
           ageMin,
           ageMax,
           gender,
+          placements,
           interests: selectedInterests.map((i) => ({ id: i.id, name: i.name })),
           pageId: pageId.trim(),
           pixelId: pixelId.trim() || undefined,
@@ -615,6 +617,30 @@ export default function AdsLauncherModal({
                     onChange={(e) => setAgeMax(Number(e.target.value))}
                     className="w-full px-3.5 py-2 rounded-xl text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
                   />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-2">Placements</label>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { value: 'ALL', label: 'All (Advantage+)' },
+                    { value: 'FACEBOOK', label: 'Facebook Only' },
+                    { value: 'INSTAGRAM', label: 'Instagram Only' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setPlacements(opt.value as 'ALL' | 'FACEBOOK' | 'INSTAGRAM')}
+                      className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-colors ${
+                        placements === opt.value
+                          ? 'bg-blue-600 text-white border-blue-600'
+                          : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
                 </div>
               </div>
 
@@ -1082,9 +1108,9 @@ export default function AdsLauncherModal({
                   </div>
                 </div>
                 <div>
-                  <div className="text-slate-400 text-[11px]">Audience</div>
+                  <div className="text-slate-400 text-[11px]">Audience &amp; Placements</div>
                   <div className="font-bold mt-0.5">
-                    {countries.join(', ')} • Ages {ageMin}–{ageMax} ({gender})
+                    {countries.join(', ')} • Ages {ageMin}–{ageMax} ({gender}) • {placements === 'ALL' ? 'FB + IG (Advantage+)' : placements === 'FACEBOOK' ? 'Facebook Only' : 'Instagram Only'}
                   </div>
                 </div>
                 <div>

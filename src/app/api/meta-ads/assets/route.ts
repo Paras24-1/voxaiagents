@@ -18,27 +18,46 @@ export async function GET(req: NextRequest) {
     const rawAccountId = searchParams.get('accountId') || config.accountId
 
     if (type === 'pages') {
-      const pageMap = new Map<string, { id: string; name: string; picture: string | null }>()
+      const pageMap = new Map<
+        string,
+        {
+          id: string
+          name: string
+          picture: string | null
+          instagram_account: { id: string; username: string; profile_picture_url?: string | null } | null
+        }
+      >()
       const addPages = (list?: any[]) => {
         if (!Array.isArray(list)) return
         for (const p of list) {
-          if (p?.id && !pageMap.has(p.id)) {
+          if (p?.id) {
+            const existing = pageMap.get(p.id)
+            const ig = p.instagram_business_account
+              ? {
+                  id: p.instagram_business_account.id,
+                  username: p.instagram_business_account.username || p.instagram_business_account.id,
+                  profile_picture_url: p.instagram_business_account.profile_picture_url || null,
+                }
+              : existing?.instagram_account || null
+
             pageMap.set(p.id, {
               id: p.id,
-              name: p.name || p.id,
-              picture: p.picture?.data?.url || null,
+              name: p.name || existing?.name || p.id,
+              picture: p.picture?.data?.url || existing?.picture || null,
+              instagram_account: ig,
             })
           }
         }
       }
 
+      const pageFields = 'id,name,picture{url},instagram_business_account{id,username,profile_picture_url}'
       const errors: string[] = []
 
       // 1. Try Ad Account promote_pages (works with ads_read/ads_management & System Users)
       // 2. Try /me/accounts (works for User tokens with pages_show_list)
       const requests: Promise<void>[] = [
         metaGraphFetch<{ data?: any[] }>(
-          '/me/accounts?fields=id,name,picture{url}&limit=50',
+          `/me/accounts?fields=${encodeURIComponent(pageFields)}&limit=50`,
           config.accessToken
         ).then((res) => {
           if (res.ok) addPages(res.data?.data)
@@ -50,7 +69,7 @@ export async function GET(req: NextRequest) {
         const accountId = normalizeAccountId(rawAccountId)
         requests.push(
           metaGraphFetch<{ data?: any[] }>(
-            `/${accountId}/promote_pages?fields=id,name,picture{url}&limit=50`,
+            `/${accountId}/promote_pages?fields=${encodeURIComponent(pageFields)}&limit=50`,
             config.accessToken
           ).then((res) => {
             if (res.ok) addPages(res.data?.data)
@@ -72,11 +91,11 @@ export async function GET(req: NextRequest) {
             bizRes.data.data.slice(0, 5).map(async (biz) => {
               const [owned, client] = await Promise.all([
                 metaGraphFetch<{ data?: any[] }>(
-                  `/${biz.id}/owned_pages?fields=id,name,picture{url}&limit=25`,
+                  `/${biz.id}/owned_pages?fields=${encodeURIComponent(pageFields)}&limit=25`,
                   config.accessToken!
                 ),
                 metaGraphFetch<{ data?: any[] }>(
-                  `/${biz.id}/client_pages?fields=id,name,picture{url}&limit=25`,
+                  `/${biz.id}/client_pages?fields=${encodeURIComponent(pageFields)}&limit=25`,
                   config.accessToken!
                 ),
               ])
