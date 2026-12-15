@@ -22,6 +22,7 @@ interface LaunchPayload {
   interests?: Array<{ id: string; name: string }>
   pageId: string
   pixelId?: string
+  videoId?: string
   imageHash?: string
   imageUrl?: string
   primaryText: string
@@ -60,8 +61,11 @@ export async function POST(req: NextRequest) {
     if (!body.dailyBudget || Number(body.dailyBudget) <= 0) {
       return NextResponse.json({ error: 'Valid daily budget is required' }, { status: 400 })
     }
-    if (!body.imageHash && !body.imageUrl?.trim()) {
-      return NextResponse.json({ error: 'Ad image (upload or URL) is required' }, { status: 400 })
+    if (!body.videoId && !body.imageHash && !body.imageUrl?.trim()) {
+      return NextResponse.json(
+        { error: 'Ad media (image or video) is required' },
+        { status: 400 }
+      )
     }
 
     const accountId = normalizeAccountId(rawAccountId)
@@ -171,42 +175,78 @@ export async function POST(req: NextRequest) {
     }
     const adsetId = adsetRes.data.id
 
-    // 3. Create Ad Creative
+    // 3. Create Ad Creative (Video or Image)
     const cleanPhone = (body.whatsappNumber || '').replace(/[^0-9]/g, '')
     const resolvedLink =
       body.destinationUrl?.trim() ||
       (cleanPhone ? `https://wa.me/${cleanPhone}` : 'https://facebook.com')
 
-    const linkData: Record<string, any> = {
-      message: body.primaryText?.trim() || '',
-      name: body.headline?.trim() || body.campaignName.trim(),
-      link: resolvedLink,
-      call_to_action: body.isClickToWhatsApp
-        ? {
-            type: 'WHATSAPP_MESSAGE',
-            value: { app_destination: 'WHATSAPP' },
-          }
-        : {
-            type: body.ctaType || 'LEARN_MORE',
-            value: { link: resolvedLink },
-          },
+    const callToAction = body.isClickToWhatsApp
+      ? {
+          type: 'WHATSAPP_MESSAGE',
+          value: { app_destination: 'WHATSAPP' },
+        }
+      : {
+          type: body.ctaType || 'LEARN_MORE',
+          value: { link: resolvedLink },
+        }
+
+    const objectStorySpec: Record<string, any> = {
+      page_id: body.pageId.trim(),
     }
 
-    if (body.description?.trim()) {
-      linkData.description = body.description.trim()
-    }
-    if (body.imageHash) {
-      linkData.image_hash = body.imageHash
-    } else if (body.imageUrl?.trim()) {
-      linkData.picture = body.imageUrl.trim()
+    if (body.videoId) {
+      let thumbUrl = body.imageUrl?.trim() || ''
+      if (!body.imageHash && !thumbUrl) {
+        // Auto-fetch generated thumbnail from the uploaded Meta video
+        const vidRes = await metaGraphFetch<{ picture?: string }>(
+          `/${encodeURIComponent(body.videoId)}?fields=picture`,
+          token
+        )
+        if (vidRes.ok && vidRes.data?.picture) {
+          thumbUrl = vidRes.data.picture
+        }
+      }
+
+      const videoData: Record<string, any> = {
+        video_id: body.videoId,
+        message: body.primaryText?.trim() || '',
+        title: body.headline?.trim() || body.campaignName.trim(),
+        call_to_action: callToAction,
+      }
+      if (body.description?.trim()) {
+        videoData.link_description = body.description.trim()
+      }
+      if (body.imageHash) {
+        videoData.image_hash = body.imageHash
+      } else if (thumbUrl) {
+        videoData.image_url = thumbUrl
+      }
+
+      objectStorySpec.video_data = videoData
+    } else {
+      const linkData: Record<string, any> = {
+        message: body.primaryText?.trim() || '',
+        name: body.headline?.trim() || body.campaignName.trim(),
+        link: resolvedLink,
+        call_to_action: callToAction,
+      }
+
+      if (body.description?.trim()) {
+        linkData.description = body.description.trim()
+      }
+      if (body.imageHash) {
+        linkData.image_hash = body.imageHash
+      } else if (body.imageUrl?.trim()) {
+        linkData.picture = body.imageUrl.trim()
+      }
+
+      objectStorySpec.link_data = linkData
     }
 
     const creativeParams = new URLSearchParams({
       name: `${body.campaignName.trim()} - Creative`,
-      object_story_spec: JSON.stringify({
-        page_id: body.pageId.trim(),
-        link_data: linkData,
-      }),
+      object_story_spec: JSON.stringify(objectStorySpec),
     })
 
     const creativeRes = await metaGraphFetch<{ id?: string }>(

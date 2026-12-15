@@ -17,6 +17,7 @@ import {
   Users,
   Eye,
   Image as ImageIcon,
+  Video,
 } from 'lucide-react'
 
 interface AdsLauncherModalProps {
@@ -140,7 +141,12 @@ export default function AdsLauncherModal({
   const [pixels, setPixels] = useState<PixelOption[]>([])
   const [pageId, setPageId] = useState('')
   const [pixelId, setPixelId] = useState('')
+  const [mediaMode, setMediaMode] = useState<'image' | 'video'>('image')
   const [uploadingImage, setUploadingImage] = useState(false)
+  const [uploadingVideo, setUploadingVideo] = useState(false)
+  const [videoId, setVideoId] = useState('')
+  const [videoPreview, setVideoPreview] = useState('')
+  const [videoFileName, setVideoFileName] = useState('')
   const [imageHash, setImageHash] = useState('')
   const [imageUrl, setImageUrl] = useState('')
   const [imagePreview, setImagePreview] = useState('')
@@ -265,6 +271,36 @@ export default function AdsLauncherModal({
     }
   }
 
+  const handleVideoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setUploadingVideo(true)
+    setError('')
+    try {
+      const headers = await getAuthHeaders()
+      const formData = new FormData()
+      formData.append('file', file)
+      formData.append('mediaType', 'video')
+      formData.append('accountId', accountId)
+
+      const res = await fetch('/api/meta-ads/upload', {
+        method: 'POST',
+        headers,
+        body: formData,
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Video upload failed')
+
+      setVideoId(data.videoId)
+      setVideoFileName(file.name)
+      setVideoPreview(URL.createObjectURL(file))
+    } catch (err: any) {
+      setError(err.message || 'Failed to upload video')
+    } finally {
+      setUploadingVideo(false)
+    }
+  }
+
   const validateStep = (s: number): string | null => {
     if (s === 1) {
       if (!campaignName.trim()) return 'Please enter a campaign name.'
@@ -275,7 +311,11 @@ export default function AdsLauncherModal({
     }
     if (s === 3) {
       if (!pageId.trim()) return 'Please select or enter a Facebook Page ID.'
-      if (!imageHash && !imageUrl.trim()) return 'Please upload an ad image or paste an image URL.'
+      if (mediaMode === 'video') {
+        if (!videoId) return 'Please upload a video for your Video Ad.'
+      } else {
+        if (!imageHash && !imageUrl.trim()) return 'Please upload an ad image or paste an image URL.'
+      }
       if (!primaryText.trim()) return 'Please enter primary ad text.'
       if (!headline.trim()) return 'Please enter an ad headline.'
       if (!selectedObjective.isClickToWhatsApp && !destinationUrl.trim()) {
@@ -318,6 +358,7 @@ export default function AdsLauncherModal({
           interests: selectedInterests.map((i) => ({ id: i.id, name: i.name })),
           pageId: pageId.trim(),
           pixelId: pixelId.trim() || undefined,
+          videoId: mediaMode === 'video' ? videoId || undefined : undefined,
           imageHash: imageHash || undefined,
           imageUrl: imageUrl.trim() || undefined,
           primaryText: primaryText.trim(),
@@ -764,35 +805,121 @@ export default function AdsLauncherModal({
                 )}
 
                 <div>
-                  <label className="block text-xs font-semibold mb-1.5">Ad Image</label>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white cursor-pointer">
-                      {uploadingImage ? (
-                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Upload className="w-3.5 h-3.5" />
-                      )}
-                      {uploadingImage ? 'Uploading...' : 'Upload Image'}
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={handleImageUpload}
-                        className="hidden"
-                      />
-                    </label>
-                    <span className="text-[11px] text-slate-400">or</span>
-                    <input
-                      type="url"
-                      value={imageUrl}
-                      onChange={(e) => {
-                        setImageUrl(e.target.value)
-                        setImageHash('')
-                        setImagePreview(e.target.value)
-                      }}
-                      placeholder="Paste Image URL (https://...)"
-                      className="flex-1 min-w-[180px] px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
-                    />
+                  <label className="block text-xs font-semibold mb-1.5">Ad Media Type</label>
+                  <div className="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-slate-800 mb-3">
+                    <button
+                      type="button"
+                      onClick={() => setMediaMode('image')}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                        mediaMode === 'image'
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      Image Ad
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMediaMode('video')}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                        mediaMode === 'video'
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      <Video className="w-3.5 h-3.5" />
+                      Video Ad
+                    </button>
                   </div>
+
+                  {mediaMode === 'video' ? (
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white cursor-pointer">
+                          {uploadingVideo ? (
+                            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Video className="w-3.5 h-3.5" />
+                          )}
+                          {uploadingVideo ? 'Uploading Video...' : 'Upload Video (MP4/MOV)'}
+                          <input
+                            type="file"
+                            accept="video/*"
+                            onChange={handleVideoUpload}
+                            className="hidden"
+                          />
+                        </label>
+                        {videoId && (
+                          <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 truncate max-w-[220px]">
+                            Uploaded: {videoFileName || videoId}
+                          </span>
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                          Custom Thumbnail (Optional — auto-generated from video if blank)
+                        </label>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-semibold bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 cursor-pointer">
+                            {uploadingImage ? (
+                              <RefreshCw className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <Upload className="w-3 h-3" />
+                            )}
+                            {uploadingImage ? 'Uploading...' : 'Upload Thumbnail'}
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={handleImageUpload}
+                              className="hidden"
+                            />
+                          </label>
+                          <input
+                            type="url"
+                            value={imageUrl}
+                            onChange={(e) => {
+                              setImageUrl(e.target.value)
+                              setImageHash('')
+                              setImagePreview(e.target.value)
+                            }}
+                            placeholder="Or paste Thumbnail URL"
+                            className="flex-1 min-w-[160px] px-3 py-1.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white cursor-pointer">
+                        {uploadingImage ? (
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Upload className="w-3.5 h-3.5" />
+                        )}
+                        {uploadingImage ? 'Uploading...' : 'Upload Image'}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={handleImageUpload}
+                          className="hidden"
+                        />
+                      </label>
+                      <span className="text-[11px] text-slate-400">or</span>
+                      <input
+                        type="url"
+                        value={imageUrl}
+                        onChange={(e) => {
+                          setImageUrl(e.target.value)
+                          setImageHash('')
+                          setImagePreview(e.target.value)
+                        }}
+                        placeholder="Paste Image URL (https://...)"
+                        className="flex-1 min-w-[180px] px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+                      />
+                    </div>
+                  )}
                 </div>
 
                 <div>
@@ -893,7 +1020,20 @@ export default function AdsLauncherModal({
                   </div>
 
                   <div className="aspect-square bg-slate-200 dark:bg-slate-800 flex items-center justify-center overflow-hidden">
-                    {previewImg ? (
+                    {mediaMode === 'video' ? (
+                      videoPreview ? (
+                        <video
+                          src={videoPreview}
+                          controls
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex flex-col items-center gap-1 text-slate-400 text-xs">
+                          <Video className="w-6 h-6" />
+                          <span>Ad Video Preview</span>
+                        </div>
+                      )
+                    ) : previewImg ? (
                       <img src={previewImg} alt="Ad preview" className="w-full h-full object-cover" />
                     ) : (
                       <div className="flex flex-col items-center gap-1 text-slate-400 text-xs">

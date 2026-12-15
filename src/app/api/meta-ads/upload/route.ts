@@ -22,16 +22,45 @@ export async function POST(req: NextRequest) {
 
     const formData = await req.formData()
     const file = formData.get('file') as File | null
+    const mediaType = (formData.get('mediaType') as string | null) || ''
     const rawAccountId = (formData.get('accountId') as string | null) || config.accountId
 
     if (!file) {
-      return NextResponse.json({ error: 'Image file is required' }, { status: 400 })
+      return NextResponse.json({ error: 'Media file is required' }, { status: 400 })
     }
     if (!rawAccountId) {
       return NextResponse.json({ error: 'No Ad Account selected' }, { status: 400 })
     }
 
     const accountId = normalizeAccountId(rawAccountId)
+    const isVideo = mediaType === 'video' || file.type?.startsWith('video/')
+
+    if (isVideo) {
+      const metaForm = new FormData()
+      metaForm.append('access_token', config.accessToken)
+      metaForm.append('title', file.name || 'ad-video.mp4')
+      metaForm.append('source', file, file.name || 'ad-video.mp4')
+
+      const res = await fetch(`${META_GRAPH_BASE}/${accountId}/advideos`, {
+        method: 'POST',
+        body: metaForm,
+      })
+
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || data.error || !data.id) {
+        return NextResponse.json(
+          { error: parseMetaError(data, 'Failed to upload video to Meta Ads') },
+          { status: res.status || 400 }
+        )
+      }
+
+      return NextResponse.json({
+        type: 'video',
+        videoId: data.id,
+        name: file.name,
+      })
+    }
+
     const metaForm = new FormData()
     metaForm.append('access_token', config.accessToken)
     metaForm.append('filename', file, file.name || 'ad-image.jpg')
@@ -61,6 +90,7 @@ export async function POST(req: NextRequest) {
     }
 
     return NextResponse.json({
+      type: 'image',
       hash: imageInfo.hash,
       url: imageInfo.url || null,
       name: firstKey,
