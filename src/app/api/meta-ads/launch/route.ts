@@ -74,6 +74,7 @@ export async function POST(req: NextRequest) {
       objective: body.objective || 'OUTCOME_TRAFFIC',
       status: launchStatus,
       special_ad_categories: JSON.stringify(body.specialAdCategories || []),
+      is_adset_budget_sharing_enabled: 'false',
     })
 
     const campRes = await metaGraphFetch<{ id?: string }>(
