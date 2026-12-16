@@ -94,6 +94,29 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Access token is required' }, { status: 400 })
     }
 
+    // Attempt to upgrade short-lived User tokens to 60-day long-lived tokens automatically.
+    // Permanent System User tokens are kept as-is if exchange is not applicable.
+    if ((access_token || code) && process.env.NEXT_PUBLIC_META_APP_ID && process.env.META_APP_SECRET) {
+      try {
+        const exchangeParams = new URLSearchParams({
+          grant_type: 'fb_exchange_token',
+          client_id: process.env.NEXT_PUBLIC_META_APP_ID,
+          client_secret: process.env.META_APP_SECRET,
+          fb_exchange_token: finalToken,
+        })
+        const exRes = await fetch(
+          `${META_GRAPH_BASE}/oauth/access_token?${exchangeParams.toString()}`,
+          { cache: 'no-store' }
+        )
+        const exData = await exRes.json().catch(() => ({}))
+        if (exRes.ok && exData.access_token) {
+          finalToken = exData.access_token
+        }
+      } catch {
+        // Keep original token (e.g. permanent System User token)
+      }
+    }
+
     // Validate token & auto-select first ad account if none chosen yet
     let resolvedAccountId = account_id ? normalizeAccountId(account_id) : existingConfig.accountId
     let resolvedAccountName = account_name || existingConfig.accountName

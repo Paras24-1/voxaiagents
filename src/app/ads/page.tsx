@@ -344,6 +344,9 @@ export default function MetaAdsManagerPage() {
   }
 
   const handleDisconnect = async () => {
+    if (!confirm('Disconnect Meta from this organization? Both Meta Ads and Social Posts will require reconnecting a token.')) {
+      return
+    }
     const headers = await getAuthHeaders()
     await fetch('/api/meta-ads/connection', { method: 'DELETE', headers })
     setConnected(false)
