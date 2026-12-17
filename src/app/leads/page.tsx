@@ -296,6 +296,7 @@ function LeadsContent() {
   const [customFilterValue, setCustomFilterValue] = useState('')
   const [remoteCustomValues, setRemoteCustomValues] = useState<string[]>([])
   const [assignedTodayFilter, setAssignedTodayFilter] = useState(false)
+  const [callbackOnlyFilter, setCallbackOnlyFilter] = useState(false)
   // For non-Osmo organizations (like Innveg), default to 'all' so all leads load without category restriction
   const [leadTypeFilter, setLeadTypeFilterState] = useState<string>(isOsmoRo ? 'unfiltered' : 'all')
 
@@ -1430,8 +1431,58 @@ function LeadsContent() {
     return Array.from(valSet).sort((a, b) => a.localeCompare(b))
   }, [selectedCustomField, leads, remoteCustomValues])
 
+  const isCallbackPromised = (lead: Lead) => {
+    let metaObj: any = lead.metadata || {}
+    if (typeof metaObj === 'string') {
+      try { metaObj = JSON.parse(metaObj) } catch { metaObj = {} }
+    }
+    return Boolean((lead as any).callback_requested || metaObj?.human_callback_promised === true || String(metaObj?.human_callback_promised).toLowerCase() === 'true')
+  }
+
+  const isCallbackResolved = (lead: Lead) => {
+    let metaObj: any = lead.metadata || {}
+    if (typeof metaObj === 'string') {
+      try { metaObj = JSON.parse(metaObj) } catch { metaObj = {} }
+    }
+    return Boolean((lead as any).callback_resolved || metaObj?.callback_resolved === true || String(metaObj?.callback_resolved).toLowerCase() === 'true')
+  }
+
+  const handleToggleCallbackResolved = async (lead: Lead) => {
+    let metaObj: any = lead.metadata || {}
+    if (typeof metaObj === 'string') {
+      try { metaObj = JSON.parse(metaObj) } catch { metaObj = {} }
+    }
+    const nextResolved = !isCallbackResolved(lead)
+    const nextMeta = { ...metaObj, callback_resolved: nextResolved }
+    setLeads(prev => prev.map(l => l.id === lead.id ? { ...l, metadata: nextMeta } : l))
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      await fetch('/api/leads', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${session?.access_token || ''}`
+        },
+        body: JSON.stringify({
+          id: lead.id,
+          phone_number: lead.phone_number,
+          metadata: nextMeta
+        })
+      })
+    } catch (e) {
+      console.error('Failed to update callback status:', e)
+    }
+  }
+
+  const pendingCallbackCount = useMemo(() => {
+    return leads.filter(l => isCallbackPromised(l) && !isCallbackResolved(l)).length
+  }, [leads])
+
   const displayedLeads = useMemo(() => {
     return leads.filter(l => {
+      if (callbackOnlyFilter && (!isCallbackPromised(l) || isCallbackResolved(l))) {
+        return false
+      }
       if (isOsmoRo && leadTypeFilter && leadTypeFilter !== 'all') {
         const currentCategory = classifyLead(l)
         if (currentCategory !== leadTypeFilter) return false
@@ -1515,7 +1566,8 @@ function LeadsContent() {
       'id', 'created_at', 'updated_at', 'org_id', 'assigned_to', 
       'phone_number', 'name', 'conversation_id',
       'followup_notes', 'followup_date', 'followup_notified',
-      'metadata', 'lead_type'
+      'metadata', 'lead_type',
+      'human_callback_promised', 'callback_resolved', 'callback_reason'
     ]
 
     const priorityOrder = [
@@ -1786,6 +1838,21 @@ function LeadsContent() {
             </div>
 
             <div className="flex gap-3 w-full md:w-auto overflow-x-auto pb-1 md:pb-0 hide-scrollbar">
+              {/* Team Callback Needed Filter */}
+              <button
+                type="button"
+                onClick={() => setCallbackOnlyFilter(!callbackOnlyFilter)}
+                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold shrink-0 transition-all border shadow-xs ${
+                  callbackOnlyFilter
+                    ? 'bg-rose-500 border-rose-500 text-white shadow-rose-500/20 shadow-md'
+                    : 'bg-gray-50/50 dark:bg-gray-950/50 border-gray-200/60 dark:border-gray-800/60 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'
+                }`}
+                title="Filter leads waiting for a human team callback"
+              >
+                <Phone className={`w-3.5 h-3.5 ${callbackOnlyFilter ? 'text-white' : 'text-rose-500'}`} />
+                <span>Team Callback{pendingCallbackCount > 0 ? ` (${pendingCallbackCount})` : ''}</span>
+              </button>
+
               {/* Assigned Today Filter */}
               <button
                 type="button"
@@ -2068,6 +2135,12 @@ function LeadsContent() {
                             {getHeaderLabelWithIcon(key)}
                           </th>
                         ))}
+                        <th className="px-6 py-4 whitespace-nowrap font-black text-slate-900 dark:text-white">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Phone className="w-4 h-4 text-rose-500" />
+                            Team Callback
+                          </span>
+                        </th>
                         <th className="px-6 py-4 whitespace-nowrap font-black text-slate-900 dark:text-white">
                           <span className="inline-flex items-center gap-1.5">
                             <Calendar className="w-4 h-4 text-emerald-500" />
@@ -2495,6 +2568,42 @@ function LeadsContent() {
                               );
                             })}
                             
+                            <td className="px-6 py-4 whitespace-nowrap text-xs" onClick={(e) => e.stopPropagation()}>
+                              {isCallbackPromised(lead) ? (
+                                isCallbackResolved(lead) ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleCallbackResolved(lead)}
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800 hover:opacity-80"
+                                    title="Click to mark as pending callback again"
+                                  >
+                                    <CheckCircle className="w-3 h-3" />
+                                    Called
+                                  </button>
+                                ) : (
+                                  <div className="flex items-center gap-1.5">
+                                    <span
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800"
+                                      title={meta?.callback_reason || 'Bot promised a human team callback'}
+                                    >
+                                      <Phone className="w-3 h-3" />
+                                      Callback Promised
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleCallbackResolved(lead)}
+                                      className="px-2 py-1 rounded-lg text-[10px] font-bold bg-gray-100 hover:bg-emerald-100 text-gray-700 hover:text-emerald-700 dark:bg-gray-800 dark:hover:bg-emerald-900/50 dark:text-gray-300 transition-colors"
+                                      title="Mark as called"
+                                    >
+                                      Mark Called
+                                    </button>
+                                  </div>
+                                )
+                              ) : (
+                                <span className="text-gray-300 dark:text-gray-700 font-mono text-xs">—</span>
+                              )}
+                            </td>
+
                             <td className="px-6 py-4 whitespace-nowrap text-xs text-gray-500 font-medium">
                               <div className="flex items-center gap-1.5">
                                 <Calendar className="w-3.5 h-3.5 text-slate-400" />

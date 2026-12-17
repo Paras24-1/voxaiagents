@@ -1899,6 +1899,9 @@ async function extractLeadDetailsFromTranscript(transcriptText, apiKeys, agentCo
     fieldsSpec = customFields
       .map((f) => `- ${f.key.trim()}: ${f.description || f.label || f.key}`)
       .join('\n');
+    if (!customFields.some((f) => f.key === 'human_callback_promised')) {
+      fieldsSpec += '\n- human_callback_promised: boolean (true/false) — true if the AI assistant told the caller that a human representative, doctor, or team member will call them back shortly.';
+    }
     if (!customFields.some((f) => f.key === 'is_voicemail')) {
       fieldsSpec += '\n- is_voicemail: boolean (true/false) indicating if the call was answered by an automated voicemail greeting, carrier operator recording, or answering machine instead of a real person.';
     }
@@ -1911,6 +1914,7 @@ async function extractLeadDetailsFromTranscript(transcriptText, apiKeys, agentCo
 - requirement: Primary requirement, service, or enquiry discussed
 - language: The language preferred (e.g. "Hindi", "English", "Marathi")
 - interested: boolean (true/false) indicating if they are interested or want a follow-up
+- human_callback_promised: boolean (true/false) — true if the AI assistant told the caller that a human representative, doctor, or team member will call them back shortly.
 - is_voicemail: boolean (true/false) indicating if the call was answered by an automated voicemail greeting, carrier operator recording, or answering machine instead of a real person.
 - notes: Any other relevant details mentioned.`;
   }
@@ -2490,6 +2494,8 @@ wss.on('connection', async (ws, request) => {
   let callStartTime = Date.now();
   let isSetupComplete = false;
   let isGreetingSent = false;
+  let humanCallbackFlagged = false;
+  let humanCallbackReason = '';
 
   // 20ms pacer for Plivo playAudio (8kHz mu-law = 160 bytes per 20ms frame)
   const PLIVO_FRAME_BYTES = 160;
@@ -2650,7 +2656,7 @@ wss.on('connection', async (ws, request) => {
           functionDeclarations: [
             {
               name: "transferCall",
-              description: "Transfer the active telephone call to a human agent/support representative when requested by the caller.",
+              description: "Transfer the active telephone call to a human agent ONLY for genuine medical emergencies or life-threatening urgent situations. For all normal/routine enquiries, DO NOT transfer the call — instead tell the caller that a human representative will call them back shortly and invoke flagHumanCallback.",
               parameters: {
                 type: "object",
                 properties: {
@@ -2660,6 +2666,21 @@ wss.on('connection', async (ws, request) => {
                   }
                 },
                 required: []
+              }
+            },
+            {
+              name: "flagHumanCallback",
+              description: "Flag this caller in the dashboard as needing a human representative callback. Always invoke this when you tell the caller that a human representative or team member will call them back shortly (all non-emergency cases needing human follow-up).",
+              behavior: "NON_BLOCKING",
+              parameters: {
+                type: "object",
+                properties: {
+                  reason: {
+                    type: "string",
+                    description: "Brief reason why the human team needs to call this caller back (e.g. 'On-call doctor slot confirmation', 'Subsidy document verification', 'Appointment follow-up')."
+                  }
+                },
+                required: ["reason"]
               }
             },
             {
@@ -2979,7 +3000,10 @@ wss.on('connection', async (ws, request) => {
             let success = false;
             try {
               if (fc.args && fc.args.details) {
-                ws.collectedLeadDetails = fc.args.details;
+                ws.collectedLeadDetails = { ...(ws.collectedLeadDetails || {}), ...fc.args.details };
+                if (fc.args.details.human_callback_promised === true) {
+                  humanCallbackFlagged = true;
+                }
                 console.log(`[Gemini ToolCall] Stored lead details on WebSocket connection:`, JSON.stringify(ws.collectedLeadDetails));
                 success = true;
               }
@@ -2994,6 +3018,25 @@ wss.on('connection', async (ws, request) => {
                 output: {
                   success: success,
                   message: success ? "Lead details successfully recorded." : "Failed to record lead details."
+                }
+              }
+            });
+          } else if (fc.name === 'flagHumanCallback') {
+            console.log(`[Gemini ToolCall] flagHumanCallback invoked:`, JSON.stringify(fc.args));
+            humanCallbackFlagged = true;
+            humanCallbackReason = (fc.args && fc.args.reason) ? String(fc.args.reason) : 'Human callback promised';
+            ws.collectedLeadDetails = {
+              ...(ws.collectedLeadDetails || {}),
+              human_callback_promised: true,
+              callback_reason: humanCallbackReason
+            };
+            functionResponses.push({
+              name: fc.name,
+              id: fc.id,
+              response: {
+                output: {
+                  success: true,
+                  message: "Caller flagged for human team callback in dashboard."
                 }
               }
             });
@@ -3491,6 +3534,19 @@ wss.on('connection', async (ws, request) => {
             continue;
           }
           displayLeadDetails[k] = v;
+        }
+
+        const callbackPromised =
+          humanCallbackFlagged ||
+          mergedLeadDetails.human_callback_promised === true ||
+          String(mergedLeadDetails.human_callback_promised).toLowerCase() === 'true';
+
+        if (callbackPromised) {
+          displayLeadDetails.human_callback_promised = true;
+          displayLeadDetails.callback_resolved = false;
+          if (humanCallbackReason && !displayLeadDetails.callback_reason) {
+            displayLeadDetails.callback_reason = humanCallbackReason;
+          }
         }
 
         const isVoicemail = !!mergedLeadDetails.is_voicemail || String(mergedLeadDetails.is_voicemail).toLowerCase() === 'true';

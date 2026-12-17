@@ -797,7 +797,14 @@ function VoiceDashboardContent() {
                       <React.Fragment key={log.id}>
                         <tr className="hover:bg-gray-50/30 dark:hover:bg-gray-850/20 transition-all">
                           <td className="px-5 py-3.5 whitespace-nowrap align-middle">
-                            {getStatusBadge(log.status)}
+                            <div className="flex flex-col items-start gap-1">
+                              {getStatusBadge(log.status)}
+                              {((log as any).lead_details?.human_callback_promised === true || String((log as any).lead_details?.human_callback_promised).toLowerCase() === 'true') && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800">
+                                  Callback Promised
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td className="px-5 py-3.5 align-middle whitespace-nowrap">
                             {log.created_at ? (
