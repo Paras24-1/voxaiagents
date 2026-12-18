@@ -173,7 +173,13 @@ export async function POST(req: NextRequest) {
     orgId = await resolveOrgId(orgSlug, phoneId, wabaId)
 
     if (!orgId) {
-      console.warn('[webhook] Could not resolve orgId from request URL or payload phone_number_id')
+      const displayPhone = body.entry?.[0]?.changes?.[0]?.value?.metadata?.display_phone_number
+      console.warn('[webhook] Could not resolve orgId from request URL or payload phone_number_id', {
+        wabaId: wabaId ?? null,
+        phoneId: phoneId ?? null,
+        displayPhone: displayPhone ?? null,
+        orgSlug: orgSlug || null,
+      })
       return NextResponse.json({ error: 'Invalid org' }, { status: 400 })
     }
 
