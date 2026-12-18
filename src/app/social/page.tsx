@@ -378,7 +378,6 @@ export default function SocialPostsPage() {
                   {pages.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}
-                      {p.instagram_account ? ` (@${p.instagram_account.username})` : ''}
                     </option>
                   ))}
                 </select>
@@ -524,11 +523,7 @@ export default function SocialPostsPage() {
                           : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-500'
                       }`}
                     >
-                      Instagram{' '}
-                      {selectedPage?.instagram_account
-                        ? `(@${selectedPage.instagram_account.username})`
-                        : ''}{' '}
-                      {postToIg ? '✓' : ''}
+                      Instagram {postToIg ? '✓' : ''}
                     </button>
                   </div>
 

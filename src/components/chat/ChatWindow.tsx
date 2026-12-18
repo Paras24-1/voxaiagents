@@ -2,15 +2,16 @@
 
 import { useState, useRef, useEffect, useCallback, Fragment } from 'react'
 import Link from 'next/link'
-import { Conversation, Message } from '@/types'
+import { Conversation, Message, Product } from '@/types'
 import { useMessages, useSendMessage } from '@/hooks'
 import { supabase, fetchWithAuth } from '@/lib/supabaseClient'
 import { useOrg } from '@/contexts/OrgContext'
 import { useLeadStages } from '@/hooks/useLeadStages'
 import { formatDistanceToNow } from 'date-fns'
-import { Send, Bot, User, Loader2, Paperclip, X, Tag, MessageSquare, Check, CheckCheck, Mic, Square, FileText, MapPin, Video, Image as ImageIcon, Headphones, User as UserIcon, Sparkles, ChevronUp, MessageCircle, Trash2, Clock, AlertCircle, Share2, Pencil, ArrowLeft, Info, ExternalLink } from 'lucide-react'
+import { Send, Bot, User, Loader2, Paperclip, X, Tag, MessageSquare, Check, CheckCheck, Mic, Square, FileText, MapPin, Video, Image as ImageIcon, Headphones, User as UserIcon, Sparkles, ChevronUp, MessageCircle, Trash2, Clock, AlertCircle, Share2, Pencil, ArrowLeft, Info, ExternalLink, Package } from 'lucide-react'
 import TemplatePickerModal from '@/components/chat/TemplatePickerModal'
 import LocationPickerModal from '@/components/chat/LocationPickerModal'
+import ProductPickerModal from '@/components/chat/ProductPickerModal'
 import { CannedReplyItem } from '@/components/chat/CannedRepliesModal'
 import ForwardMessageModal, { ForwardMessageData } from './ForwardMessageModal'
 import { formatLeadSerialNumber } from '@/lib/leadUtils'
@@ -87,6 +88,7 @@ export default function ChatWindow({ conversation, onAIToggle, onBack, onViewLea
   const [showTemplateModal, setShowTemplateModal] = useState(false)
   const [showLocationModal, setShowLocationModal] = useState(false)
   const [showScheduleModal, setShowScheduleModal] = useState(false)
+  const [showProductModal, setShowProductModal] = useState(false)
 
   // Scheduled Messages State
   const [scheduledMsgs, setScheduledMsgs] = useState<any[]>([])
@@ -487,6 +489,20 @@ export default function ChatWindow({ conversation, onAIToggle, onBack, onViewLea
     )
     if (!success) {
       throw new Error('Meta failed to send template. Please check that this template is approved in your Meta WhatsApp Manager and all parameters are filled.')
+    }
+  }
+
+  // Send Product Handler
+  const handleSendProduct = async (product: Product, messageText: string) => {
+    if (!conversation) return
+    const hasImage = Boolean(product.image_url)
+    const success = await sendWithOptimism(
+      messageText,
+      hasImage ? product.image_url : null,
+      hasImage ? 'image/jpeg' : null
+    )
+    if (!success) {
+      throw new Error('Failed to send product message.')
     }
   }
 
@@ -1306,6 +1322,17 @@ export default function ChatWindow({ conversation, onAIToggle, onBack, onViewLea
                 type="button"
                 onClick={() => {
                   setShowAttachmentMenu(false)
+                  setShowProductModal(true)
+                }}
+                className="w-full text-left px-3 py-2.5 rounded-xl text-xs font-semibold text-white hover:bg-slate-800 flex items-center gap-3 transition-colors"
+              >
+                <Package className="w-4 h-4 text-teal-400" />
+                <span>Product</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAttachmentMenu(false)
                   fileInputRef.current?.click()
                 }}
                 className="w-full text-left px-3 py-2.5 rounded-xl text-xs font-semibold text-white hover:bg-slate-800 flex items-center gap-3 transition-colors"
@@ -1476,6 +1503,13 @@ export default function ChatWindow({ conversation, onAIToggle, onBack, onViewLea
         isOpen={showLocationModal}
         onClose={() => setShowLocationModal(false)}
         onSendLocation={handleSendLocation}
+      />
+
+      {/* Product Picker Modal */}
+      <ProductPickerModal
+        isOpen={showProductModal}
+        onClose={() => setShowProductModal(false)}
+        onSendProduct={handleSendProduct}
       />
 
       {/* Schedule Message Modal */}

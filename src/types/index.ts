@@ -118,6 +118,7 @@ export interface Product {
   id: string
   org_id: string
   name: string
+  model_name?: string | null
   price: number | null
   description: string | null
   image_url: string | null

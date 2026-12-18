@@ -272,8 +272,7 @@ export default function SocialPostModal({ open, accountId, onClose }: SocialPost
                     : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-500'
                 }`}
               >
-                Instagram {selectedPage?.instagram_account ? `(@${selectedPage.instagram_account.username})` : ''}{' '}
-                {postToIg ? '✓' : ''}
+                Instagram {postToIg ? '✓' : ''}
               </button>
             </div>
           </div>
