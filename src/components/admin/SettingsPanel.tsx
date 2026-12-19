@@ -40,6 +40,7 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
   const [showUnlockForm, setShowUnlockForm] = useState(false)
   const [connectingWhatsApp, setConnectingWhatsApp] = useState(false)
   const [copiedOrgId, setCopiedOrgId] = useState(false)
+  const [copiedSlug, setCopiedSlug] = useState(false)
 
   const handleCopyOrgId = () => {
     const id = org?.id || profile?.org_id
@@ -47,6 +48,13 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
     navigator.clipboard?.writeText(id)
     setCopiedOrgId(true)
     setTimeout(() => setCopiedOrgId(false), 2000)
+  }
+
+  const handleCopySlug = () => {
+    if (!org?.slug) return
+    navigator.clipboard?.writeText(org.slug)
+    setCopiedSlug(true)
+    setTimeout(() => setCopiedSlug(false), 2000)
   }
 
   const [formData, setFormData] = useState<SettingsData>({
@@ -341,6 +349,34 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
                     title="Copy Organization ID"
                   >
                     {copiedOrgId ? (
+                      <>
+                        <Check className="w-3 h-3 text-emerald-400" />
+                        <span className="text-emerald-400">Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" />
+                        <span>Copy</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+              {org?.slug && (
+                <div className="flex items-center gap-2 mt-1.5 flex-wrap">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    Slug:
+                  </span>
+                  <code className="text-[11px] font-mono text-sky-300 bg-slate-900 border border-slate-800 px-2 py-0.5 rounded-md select-all break-all">
+                    {org.slug}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={handleCopySlug}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 transition-colors cursor-pointer"
+                    title="Copy Organization Slug"
+                  >
+                    {copiedSlug ? (
                       <>
                         <Check className="w-3 h-3 text-emerald-400" />
                         <span className="text-emerald-400">Copied</span>
