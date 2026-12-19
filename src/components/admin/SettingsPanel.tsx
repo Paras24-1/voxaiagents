@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { X, Settings, Database, Cpu, User, Mail, Shield, Save, RefreshCw, Key, Bot, CheckCircle2, Smartphone, Sparkles } from 'lucide-react'
+import { X, Settings, Database, Cpu, User, Mail, Shield, Save, RefreshCw, Key, Bot, CheckCircle2, Smartphone, Sparkles, Copy, Check } from 'lucide-react'
 import { supabase } from '@/lib/supabaseClient'
 import { useOrg } from '@/contexts/OrgContext'
 
@@ -39,6 +39,15 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
   const [devPassword, setDevPassword] = useState('')
   const [showUnlockForm, setShowUnlockForm] = useState(false)
   const [connectingWhatsApp, setConnectingWhatsApp] = useState(false)
+  const [copiedOrgId, setCopiedOrgId] = useState(false)
+
+  const handleCopyOrgId = () => {
+    const id = org?.id || profile?.org_id
+    if (!id) return
+    navigator.clipboard?.writeText(id)
+    setCopiedOrgId(true)
+    setTimeout(() => setCopiedOrgId(false), 2000)
+  }
 
   const [formData, setFormData] = useState<SettingsData>({
     whatsapp_token: '',
@@ -317,6 +326,34 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
                 <Mail className="w-3.5 h-3.5" />
                 {profile?.email || user?.email || 'N/A'}
               </p>
+              {(org?.id || profile?.org_id) && (
+                <div className="flex items-center gap-2 mt-2 flex-wrap">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    Org ID:
+                  </span>
+                  <code className="text-[11px] font-mono text-emerald-300 bg-slate-900 border border-slate-800 px-2 py-0.5 rounded-md select-all break-all">
+                    {org?.id || profile?.org_id}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={handleCopyOrgId}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 transition-colors cursor-pointer"
+                    title="Copy Organization ID"
+                  >
+                    {copiedOrgId ? (
+                      <>
+                        <Check className="w-3 h-3 text-emerald-400" />
+                        <span className="text-emerald-400">Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" />
+                        <span>Copy</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
