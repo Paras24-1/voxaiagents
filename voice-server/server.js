@@ -2656,7 +2656,7 @@ wss.on('connection', async (ws, request) => {
           functionDeclarations: [
             {
               name: "transferCall",
-              description: "Transfer the active telephone call to a human agent ONLY for genuine medical emergencies or life-threatening urgent situations. For all normal/routine enquiries, DO NOT transfer the call — instead tell the caller that a human representative will call them back shortly and invoke flagHumanCallback.",
+              description: "Transfer the active telephone call to a human agent/representative when requested by the caller or when required by the agent's system instructions.",
               parameters: {
                 type: "object",
                 properties: {
@@ -2933,12 +2933,7 @@ wss.on('connection', async (ws, request) => {
 
                 console.log(`[Plivo Transfer] Call ${callSid} redirected successfully to ${targetNumber}`);
                 success = true;
-              } else if (pathname.startsWith('/plivo-stream')) {
-              // Plivo needs 8kHz mu-law paced in steady 20ms (160-byte) frames
-              const pcm24Buffer = Buffer.from(base64Audio, 'base64');
-              const mulawBuffer = pcm24ToMulaw(pcm24Buffer);
-              enqueuePlivoAudio(mulawBuffer);
-            } else if (pathname === '/webRTC-stream') {
+              } else if (pathname === '/webRTC-stream') {
                 // WebRTC Simulator transfer
                 ws.send(JSON.stringify({
                   event: 'callTransferSimulated',
