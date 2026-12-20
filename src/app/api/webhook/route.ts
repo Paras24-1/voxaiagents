@@ -14,6 +14,7 @@ const orgSettingsCache = new Map<string, CacheEntry<any>>()
 const employeesCache = new Map<string, CacheEntry<string[]>>()
 
 const CACHE_TTL_MS = 120_000 // 2 minutes
+const SMB_ECHO_SILENCE_MS = 12 * 60 * 60 * 1000 // 12 hours human takeover silence after WhatsApp Business App echo
 
 function getCached<T>(map: Map<string, CacheEntry<T>>, key: string): T | undefined {
   const item = map.get(key)
@@ -204,6 +205,9 @@ export async function POST(req: NextRequest) {
     let parsedMediaType = body.media_type || body.mediaType || body.type || null
     let parsedReceiverPhone = body.receiver_phone_number || null
     let parsedProviderPhoneId = null
+    let isSmbEcho = false
+    let smbEchoMessageId: string | null = null
+    let parsedTimestamp: Date | null = null
     const parsedPlatform = body.platform || 'whatsapp'
 
     // Extract potential Meta tokens from payload/headers/query params
@@ -221,7 +225,42 @@ export async function POST(req: NextRequest) {
     if (body.object === 'whatsapp_business_account') {
       const entry = body.entry?.[0]
       const change = entry?.changes?.[0]?.value
-      if (change?.messages && change.messages.length > 0) {
+      if (change?.message_echoes && change.message_echoes.length > 0) {
+        // WhatsApp Business App Coexistence Echo (smb_message_echoes)
+        // `from` is the business number, `to` is the customer.
+        const echo = change.message_echoes[0]
+        isSmbEcho = true
+        smbEchoMessageId = echo.id ? `smb_echo:${echo.id}` : `smb_echo:${Date.now()}`
+        parsedPhone = echo.to
+        parsedDirection = 'outgoing'
+        parsedReceiverPhone = echo.from || change.metadata?.display_phone_number || null
+        parsedProviderPhoneId = change.metadata?.phone_number_id || null
+        parsedName = change.contacts?.[0]?.profile?.name || echo.to
+        if (echo.timestamp) {
+          const tsNum = Number(echo.timestamp)
+          if (!Number.isNaN(tsNum) && tsNum > 0) {
+            parsedTimestamp = new Date(tsNum * 1000)
+          }
+        }
+
+        if (echo.type === 'text') {
+          parsedMessage = echo.text?.body
+        } else if (echo.type === 'image' || echo.type === 'document' || echo.type === 'audio' || echo.type === 'video' || echo.type === 'sticker') {
+          parsedMediaType = echo.type === 'sticker' ? 'sticker' : echo.type
+          const mediaObj = echo[echo.type]
+          parsedMessage = mediaObj?.caption || (echo.type === 'document' && mediaObj?.filename ? `[Document: ${mediaObj.filename}]` : `[Sent ${echo.type}]`)
+          const directMediaUrl = mediaObj?.url || mediaObj?.link || mediaObj?.media_url
+          if (directMediaUrl) parsedMediaUrl = directMediaUrl
+        } else if (echo.type === 'location') {
+          const loc = echo.location
+          const locDetails = loc?.name || loc?.address || (loc?.latitude && loc?.longitude ? `${loc.latitude}, ${loc.longitude}` : '')
+          parsedMessage = locDetails ? `[Location: ${locDetails}]` : '[Location Shared]'
+        } else {
+          parsedMessage = echo.text?.body || echo.button?.text || `[${echo.type || 'Sent Message'}]`
+        }
+
+        console.log(`[webhook:smb_echo] Business app reply detected from ${parsedReceiverPhone} -> customer ${parsedPhone} (id=${smbEchoMessageId}). Marking human takeover for 12h.`)
+      } else if (change?.messages && change.messages.length > 0) {
         const msg = change.messages[0]
         parsedPhone = msg.from
         parsedDirection = 'incoming'
@@ -446,7 +485,7 @@ export async function POST(req: NextRequest) {
     }
 
     const contactName = parsedName || parsedPhone
-    const timestamp   = new Date()
+    const timestamp   = parsedTimestamp || new Date()
     const msgText     = (parsedMessage && parsedMessage.trim()) ? parsedMessage : (parsedMediaType ? `[Received ${parsedMediaType}]` : '[Message]')
     
     // Remap for the rest of the function (normalize WhatsApp phone numbers so +91 / 91 / 10-digit never create duplicates)
@@ -502,6 +541,50 @@ export async function POST(req: NextRequest) {
       assignedTo = await getNextEmployee(orgId)
     }
 
+    // If this is an incoming message on a conversation paused by an earlier smb_message_echoes reply,
+    // auto-resume AI once 12 hours have elapsed since the latest echo (unless a human took over manually afterwards).
+    let effectiveAiMode: boolean | undefined = undefined
+    if (isSmbEcho) {
+      effectiveAiMode = false
+    } else if (direction === 'incoming' && existing?.ai_mode === false) {
+      const { data: latestEcho } = await supabaseAdmin
+        .from('messages')
+        .select('timestamp, created_at')
+        .eq('conversation_id', existing.id)
+        .eq('org_id', orgId)
+        .ilike('provider_message_id', 'smb_echo:%')
+        .order('timestamp', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+
+      if (latestEcho) {
+        const echoMs = new Date(latestEcho.timestamp || latestEcho.created_at).getTime()
+        if (Date.now() - echoMs >= SMB_ECHO_SILENCE_MS) {
+          // Make sure no newer non-echo outgoing message (manual dashboard reply) occurred after the echo
+          const { data: newerManual } = await supabaseAdmin
+            .from('messages')
+            .select('id, provider_message_id')
+            .eq('conversation_id', existing.id)
+            .eq('org_id', orgId)
+            .eq('direction', 'outgoing')
+            .gt('timestamp', latestEcho.timestamp || latestEcho.created_at)
+            .order('timestamp', { ascending: false })
+            .limit(1)
+            .maybeSingle()
+
+          const isNewerManualTakeover = newerManual && !(newerManual.provider_message_id || '').startsWith('smb_echo:')
+          if (!isNewerManualTakeover) {
+            effectiveAiMode = true
+            existing.ai_mode = true
+            console.log(`[webhook:smb_echo] 12h human takeover expired for ${phone_number} (conv ${existing.id}). Auto-resuming AI mode.`)
+          }
+        } else {
+          const remainingMins = Math.ceil((SMB_ECHO_SILENCE_MS - (Date.now() - echoMs)) / 60000)
+          console.log(`[webhook:smb_echo] Human handling active for ${phone_number} (${remainingMins}m remaining). Bot stays silent.`)
+        }
+      }
+    }
+
     // 3. Upsert conversation with org_id
     const { data: conversation, error: convError } = await supabaseAdmin
       .from('conversations')
@@ -513,7 +596,9 @@ export async function POST(req: NextRequest) {
           org_id: orgId,
           updated_at: new Date().toISOString(),
           platform: platform || 'whatsapp',
-          ...(!existing ? { ai_mode: defaultAiMode } : {}),
+          ...(effectiveAiMode !== undefined
+            ? { ai_mode: effectiveAiMode }
+            : (!existing ? { ai_mode: defaultAiMode } : {})),
           ...(direction === 'incoming' 
             ? { unread_count: (existing?.unread_count || 0) + 1, last_incoming_message_at: new Date().toISOString() } 
             : {}),
@@ -537,7 +622,21 @@ export async function POST(req: NextRequest) {
     // Invalidate server-side cache so next API fetch returns fresh data immediately
     invalidateUnifiedCache(orgId)
 
-    // 4. Insert message with org_id
+    // 4. Insert message with org_id (deduplicate repeated smb_message_echoes deliveries)
+    if (isSmbEcho && smbEchoMessageId) {
+      const { data: dupEcho } = await supabaseAdmin
+        .from('messages')
+        .select('id')
+        .eq('org_id', orgId)
+        .eq('provider_message_id', smbEchoMessageId)
+        .limit(1)
+        .maybeSingle()
+
+      if (dupEcho) {
+        return NextResponse.json({ success: true, status: 'duplicate_smb_echo', conversation_id: conversation.id, ai_mode: false })
+      }
+    }
+
     const { data: msg, error: msgError } = await supabaseAdmin
       .from('messages')
       .insert({
@@ -550,6 +649,7 @@ export async function POST(req: NextRequest) {
         media_url:  media_url  || null,
         media_type: media_type || null,
         platform: platform || 'whatsapp',
+        ...(isSmbEcho ? { provider_message_id: smbEchoMessageId, status: 'sent' } : {})
       })
       .select()
       .single()
