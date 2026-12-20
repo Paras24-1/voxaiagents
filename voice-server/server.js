@@ -2496,6 +2496,128 @@ wss.on('connection', async (ws, request) => {
   let isGreetingSent = false;
   let humanCallbackFlagged = false;
   let humanCallbackReason = '';
+  let hasTransferred = false;
+  let pendingTransferTimer = null;
+
+  const executeCallTransfer = async (preferredTarget = '') => {
+    if (hasTransferred) {
+      return { success: true, message: 'Call transfer already initiated.' };
+    }
+    hasTransferred = true;
+
+    let rawTarget = '';
+    if (preferredTarget && !isDummyPhoneNumber(preferredTarget)) {
+      rawTarget = preferredTarget;
+      console.log(`[Call Transfer] Using valid targetNumber from argument: "${rawTarget}"`);
+    }
+    if (!rawTarget && leadContext && (leadContext.assigned_employee_phone || leadContext.assignedEmployeePhone)) {
+      rawTarget = leadContext.assigned_employee_phone || leadContext.assignedEmployeePhone;
+      console.log(`[Call Transfer] Using employee phone from leadContext: "${rawTarget}"`);
+    }
+    if (!rawTarget) {
+      rawTarget = agentConfig.transfer_number || process.env.DEFAULT_HANDOVER_NUMBER || '+15555555555';
+      console.log(`[Call Transfer] Using agent/default fallback number: "${rawTarget}"`);
+    }
+
+    const targetNumber = formatTransferNumber(rawTarget, agentConfig.telephone_number);
+    console.log(`[Call Transfer] Initiating call transfer. Resolved Target: "${targetNumber}" (raw: "${rawTarget}"), Pathname: "${pathname}", CallSid: "${callSid}"`);
+
+    let success = false;
+    let errorMsg = '';
+
+    try {
+      if (pathname.startsWith('/vobiz-stream')) {
+        const authId = process.env.VOBIZ_AUTH_ID;
+        const authToken = process.env.VOBIZ_AUTH_TOKEN;
+        if (!authId || !authToken) throw new Error('Vobiz credentials not configured');
+        if (!callSid || callSid === 'vobiz-stream') throw new Error('Valid Call UUID not available for transfer');
+
+        const protocol = request.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
+        const reqHost = request.headers.host;
+        let redirectUrl = `${protocol}://${reqHost}/api/vobiz/transfer-callback?targetNumber=${encodeURIComponent(targetNumber)}`;
+        if (agentConfig && agentConfig.telephone_number) {
+          redirectUrl += `&callerId=${encodeURIComponent(agentConfig.telephone_number)}`;
+        }
+        const vobizUrl = `https://api.vobiz.ai/api/v1/Account/${authId}/Call/${callSid}/`;
+        console.log(`[Vobiz Transfer] Updating call ${callSid} with aleg_url=${redirectUrl}`);
+
+        const vobizResponse = await fetch(vobizUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Auth-ID': authId,
+            'X-Auth-Token': authToken
+          },
+          body: JSON.stringify({
+            legs: 'aleg',
+            aleg_url: redirectUrl,
+            aleg_method: 'POST',
+            hangup_url: `${protocol}://${reqHost}/api/vobiz/events`,
+            hangup_method: 'POST'
+          })
+        });
+
+        if (!vobizResponse.ok) {
+          const errText = await vobizResponse.text();
+          throw new Error(`Vobiz API returned ${vobizResponse.status}: ${errText}`);
+        }
+        console.log(`[Vobiz Transfer] Call ${callSid} redirected successfully to ${targetNumber}`);
+        success = true;
+      } else if (pathname.startsWith('/plivo-stream')) {
+        const authId = process.env.PLIVO_AUTH_ID;
+        const authToken = process.env.PLIVO_AUTH_TOKEN;
+        if (!authId || !authToken) throw new Error('Plivo credentials not configured');
+        if (!callSid || callSid === 'plivo-stream') throw new Error('Valid Call UUID not available for Plivo transfer');
+
+        const protocol = request.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
+        const reqHost = request.headers.host;
+        let redirectUrl = `${protocol}://${reqHost}/api/plivo/transfer-callback?targetNumber=${encodeURIComponent(targetNumber)}`;
+        if (agentConfig && agentConfig.telephone_number) {
+          redirectUrl += `&callerId=${encodeURIComponent(agentConfig.telephone_number)}`;
+        }
+        const plivoUrl = `https://api.plivo.com/v1/Account/${authId}/Call/${callSid}/`;
+        console.log(`[Plivo Transfer] Updating call ${callSid} with aleg_url=${redirectUrl}`);
+
+        const plivoResponse = await fetch(plivoUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': getPlivoAuthHeader(authId, authToken)
+          },
+          body: JSON.stringify({
+            legs: 'aleg',
+            aleg_url: redirectUrl,
+            aleg_method: 'POST'
+          })
+        });
+
+        if (!plivoResponse.ok) {
+          const errText = await plivoResponse.text();
+          throw new Error(`Plivo API returned ${plivoResponse.status}: ${errText}`);
+        }
+        console.log(`[Plivo Transfer] Call ${callSid} redirected successfully to ${targetNumber}`);
+        success = true;
+      } else if (pathname === '/webRTC-stream') {
+        ws.send(JSON.stringify({
+          event: 'callTransferSimulated',
+          targetNumber: targetNumber
+        }));
+        console.log(`[WebRTC Transfer] Simulated transfer to ${targetNumber} triggered`);
+        success = true;
+      } else {
+        throw new Error(`Unsupported stream path for transfer: ${pathname}`);
+      }
+    } catch (err) {
+      hasTransferred = false;
+      console.error(`[Transfer Error] Failed to transfer call:`, err);
+      errorMsg = err.message;
+    }
+
+    return {
+      success,
+      message: success ? `Call successfully transferred to ${targetNumber}` : `Failed to transfer call: ${errorMsg}`
+    };
+  };
 
   // 20ms pacer for Plivo playAudio (8kHz mu-law = 160 bytes per 20ms frame)
   const PLIVO_FRAME_BYTES = 160;
@@ -2814,149 +2936,16 @@ wss.on('connection', async (ws, request) => {
         
         for (const fc of response.toolCall.functionCalls) {
           if (fc.name === 'transferCall') {
-            // Context diagnostics logging
-            console.log(`[Gemini ToolCall] Diagnosing closure leadContext:`, JSON.stringify(leadContext));
-
-            let rawTarget = '';
-            
-            // 1. Prioritize LLM tool call argument targetNumber if it is a valid, non-dummy number
-            if (fc.args && fc.args.targetNumber && !isDummyPhoneNumber(fc.args.targetNumber)) {
-              rawTarget = fc.args.targetNumber;
-              console.log(`[Gemini ToolCall] Using valid targetNumber from LLM argument: "${rawTarget}"`);
+            if (pendingTransferTimer) {
+              clearTimeout(pendingTransferTimer);
+              pendingTransferTimer = null;
             }
-            
-            // 2. Fallback to dynamically assigned employee phone from leadContext
-            if (!rawTarget && leadContext && (leadContext.assigned_employee_phone || leadContext.assignedEmployeePhone)) {
-              rawTarget = leadContext.assigned_employee_phone || leadContext.assignedEmployeePhone;
-              console.log(`[Gemini ToolCall] Using employee phone from leadContext: "${rawTarget}"`);
-            }
-            
-            // 3. Fallback to agent custom transfer number or global default
-            if (!rawTarget) {
-              rawTarget = agentConfig.transfer_number
-                || process.env.DEFAULT_HANDOVER_NUMBER
-                || '+15555555555';
-              console.log(`[Gemini ToolCall] Using agent/default fallback number: "${rawTarget}"`);
-            }
-            
-            const targetNumber = formatTransferNumber(rawTarget, agentConfig.telephone_number);
-            
-            console.log(`[Gemini ToolCall] Initiating call transfer. Context employee phone: "${(leadContext && (leadContext.assigned_employee_phone || leadContext.assignedEmployeePhone)) || ''}", Agent transfer_number: "${agentConfig.transfer_number || ''}", Env default: "${process.env.DEFAULT_HANDOVER_NUMBER || ''}", Resolved Target: "${targetNumber}" (raw: "${rawTarget}"), Pathname: "${pathname}"`);
-            
-            let success = false;
-            let errorMsg = '';
-            
-            try {
-              if (pathname.startsWith('/vobiz-stream')) {
-                const authId = process.env.VOBIZ_AUTH_ID;
-                const authToken = process.env.VOBIZ_AUTH_TOKEN;
-                
-                if (!authId || !authToken) {
-                  throw new Error('Vobiz credentials not configured');
-                }
-                
-                if (!callSid || callSid === 'vobiz-stream') {
-                  throw new Error('Valid Call UUID not available for transfer');
-                }
-                
-                const protocol = request.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
-                const reqHost = request.headers.host;
-                let redirectUrl = `${protocol}://${reqHost}/api/vobiz/transfer-callback?targetNumber=${encodeURIComponent(targetNumber)}`;
-                if (agentConfig && agentConfig.telephone_number) {
-                  redirectUrl += `&callerId=${encodeURIComponent(agentConfig.telephone_number)}`;
-                }
-                const vobizUrl = `https://api.vobiz.ai/api/v1/Account/${authId}/Call/${callSid}/`;
-                
-                console.log(`[Vobiz Transfer] Updating call ${callSid} with aleg_url=${redirectUrl}`);
-                
-                const vobizResponse = await fetch(vobizUrl, {
-                  method: 'POST',
-                  headers: {
-                    'Content-Type': 'application/json',
-                    'X-Auth-ID': authId,
-                    'X-Auth-Token': authToken
-                  },
-                  body: JSON.stringify({
-                    legs: 'aleg',
-                    aleg_url: redirectUrl,
-                    aleg_method: 'POST',
-                    hangup_url: `${protocol}://${reqHost}/api/vobiz/events`,
-                    hangup_method: 'POST'
-                  })
-                });
-                
-                if (!vobizResponse.ok) {
-                  const errText = await vobizResponse.text();
-                  throw new Error(`Vobiz API returned ${vobizResponse.status}: ${errText}`);
-                }
-                
-                console.log(`[Vobiz Transfer] Call ${callSid} redirected successfully to ${targetNumber}`);
-                success = true;
-              } else if (pathname.startsWith('/plivo-stream')) {
-                const authId = process.env.PLIVO_AUTH_ID;
-                const authToken = process.env.PLIVO_AUTH_TOKEN;
-
-                if (!authId || !authToken) {
-                  throw new Error('Plivo credentials not configured');
-                }
-                if (!callSid || callSid === 'plivo-stream') {
-                  throw new Error('Valid Call UUID not available for Plivo transfer');
-                }
-
-                const protocol = request.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
-                const reqHost = request.headers.host;
-                let redirectUrl = `${protocol}://${reqHost}/api/plivo/transfer-callback?targetNumber=${encodeURIComponent(targetNumber)}`;
-                if (agentConfig && agentConfig.telephone_number) {
-                  redirectUrl += `&callerId=${encodeURIComponent(agentConfig.telephone_number)}`;
-                }
-                const plivoUrl = `https://api.plivo.com/v1/Account/${authId}/Call/${callSid}/`;
-
-                console.log(`[Plivo Transfer] Updating call ${callSid} with aleg_url=${redirectUrl}`);
-
-                const plivoResponse = await fetch(plivoUrl, {
-                  method: 'POST',
-                  headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': getPlivoAuthHeader(authId, authToken)
-                  },
-                  body: JSON.stringify({
-                    legs: 'aleg',
-                    aleg_url: redirectUrl,
-                    aleg_method: 'POST'
-                  })
-                });
-
-                if (!plivoResponse.ok) {
-                  const errText = await plivoResponse.text();
-                  throw new Error(`Plivo API returned ${plivoResponse.status}: ${errText}`);
-                }
-
-                console.log(`[Plivo Transfer] Call ${callSid} redirected successfully to ${targetNumber}`);
-                success = true;
-              } else if (pathname === '/webRTC-stream') {
-                // WebRTC Simulator transfer
-                ws.send(JSON.stringify({
-                  event: 'callTransferSimulated',
-                  targetNumber: targetNumber
-                }));
-                console.log(`[WebRTC Transfer] Simulated transfer to ${targetNumber} triggered`);
-                success = true;
-              } else {
-                throw new Error(`Unsupported stream path for transfer: ${pathname}`);
-              }
-            } catch (err) {
-              console.error(`[Transfer Error] Failed to transfer call:`, err);
-              errorMsg = err.message;
-            }
-            
+            const result = await executeCallTransfer(fc.args?.targetNumber || '');
             functionResponses.push({
               name: fc.name,
               id: fc.id,
               response: {
-                output: {
-                  success: success,
-                  message: success ? `Call successfully transferred to ${targetNumber}` : `Failed to transfer call: ${errorMsg}`
-                }
+                output: result
               }
             });
           } else if (fc.name === 'endCall') {
@@ -3177,6 +3166,20 @@ wss.on('connection', async (ws, request) => {
           lastEntry.text += (needsSpace ? ' ' : '') + agentText;
         } else {
           transcript.push({ role: 'agent', text: agentText, timestamp: new Date() });
+        }
+
+        // Fallback: if Gemini verbally announces a call transfer without emitting a toolCall, trigger transfer automatically
+        const currentTurnText = (transcript[transcript.length - 1]?.text || '');
+        if (
+          !hasTransferred &&
+          !pendingTransferTimer &&
+          /कॉल\s*ट्रांसफर|ट्रांसफर\s*कर\s*(दी|रही|रहा)|transferring\s*(your\s*)?call|call\s*(has\s*been|is\s*being)\s*transferred|connecting\s*you\s*(to|with)\s*(our\s*)?(team|agent|human|representative)/i.test(currentTurnText)
+        ) {
+          console.log(`[Call Transfer] Detected verbal transfer announcement in transcript; scheduling fallback transfer in 1.5s...`);
+          pendingTransferTimer = setTimeout(() => {
+            pendingTransferTimer = null;
+            executeCallTransfer('');
+          }, 1500);
         }
       }
 
