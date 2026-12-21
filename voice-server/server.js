@@ -1994,8 +1994,40 @@ async function syncVoiceLeadToCrm(agentConfig, customerPhone, displayLeadDetails
       displayLeadDetails?.full_name ||
       null;
 
+    // Derive universal Lead Score (0-100) & Lead Quality (HOT/WARM/COLD) for voice leads
+    let voiceScore = Number(displayLeadDetails?.lead_score);
+    if (!Number.isFinite(voiceScore) || voiceScore <= 0) {
+      const priorityStr = String(displayLeadDetails?.priority_category || '').toLowerCase();
+      const statusStr = String(displayLeadDetails?.lead_status || '').toLowerCase();
+      const opdStr = String(displayLeadDetails?.opd_visit || '').toLowerCase();
+      const isVoicemail = finalStatus === 'voicemail' || displayLeadDetails?.is_voicemail === true;
+
+      if (isVoicemail || callDuration < 10 || opdStr.includes('not interested') || displayLeadDetails?.interested === false) {
+        voiceScore = 15;
+      } else if (
+        priorityStr.includes('priority 1') ||
+        priorityStr.includes('priority 5') ||
+        statusStr.includes('qualified') ||
+        statusStr.includes('booked') ||
+        statusStr.includes('emergency') ||
+        opdStr === 'interested' ||
+        displayLeadDetails?.interested === true ||
+        displayLeadDetails?.human_callback_promised === true
+      ) {
+        voiceScore = 85;
+      } else if (callDuration >= 30 || priorityStr.includes('priority') || statusStr.includes('verification')) {
+        voiceScore = 45;
+      } else {
+        voiceScore = 20;
+      }
+    }
+    const voiceQuality = voiceScore > 50 ? 'HOT' : voiceScore >= 25 ? 'WARM' : 'COLD';
+
     const voiceMeta = {
       ...displayLeadDetails,
+      lead_score: voiceScore,
+      lead_quality: voiceQuality,
+      lead_temperature: voiceQuality,
       channel: 'voice',
       source: 'voice_call',
       agent_name: agentConfig.name || 'Voice Agent',

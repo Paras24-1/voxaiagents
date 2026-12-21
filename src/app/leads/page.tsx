@@ -2167,8 +2167,31 @@ function LeadsContent() {
                         // Merge lead with metadata so metadata overrides stale columns
                         const allCustomData = { ...lead, ...meta } as Record<string, any>;
 
-                        // Dynamically derive quality/temperature from score if available
-                        const metaScore = Number(allCustomData.lead_score) || 0;
+                        // Dynamically derive quality/temperature from score if available, or from voice call metadata
+                        let metaScore = Number(allCustomData.lead_score) || 0;
+                        if (metaScore === 0 && (String(allCustomData.source || '').includes('voice') || allCustomData.channel === 'voice')) {
+                          const pStr = String(allCustomData.priority_category || '').toLowerCase();
+                          const sStr = String(allCustomData.lead_status || '').toLowerCase();
+                          const opdStr = String(allCustomData.opd_visit || '').toLowerCase();
+                          const dur = Number(allCustomData.last_call_duration) || 0;
+                          if (allCustomData.last_call_status === 'voicemail' || opdStr.includes('not interested') || allCustomData.interested === false) {
+                            metaScore = 15;
+                          } else if (
+                            pStr.includes('priority 1') || pStr.includes('priority 5') ||
+                            sStr.includes('qualified') || sStr.includes('booked') || sStr.includes('emergency') ||
+                            opdStr === 'interested' || allCustomData.interested === true ||
+                            allCustomData.human_callback_promised === true
+                          ) {
+                            metaScore = 85;
+                          } else if (dur >= 30 || pStr.includes('priority') || sStr.includes('verification')) {
+                            metaScore = 45;
+                          } else if (dur > 0) {
+                            metaScore = 20;
+                          }
+                          if (metaScore > 0) {
+                            allCustomData.lead_score = metaScore;
+                          }
+                        }
                         if (metaScore > 50) {
                           allCustomData.lead_temperature = 'HOT';
                           allCustomData.lead_quality = 'HOT';
@@ -2257,6 +2280,13 @@ function LeadsContent() {
                                         return (
                                           <span className="inline-flex items-center gap-1 text-[9px] font-black text-blue-700 dark:text-blue-300 bg-blue-100/80 dark:bg-blue-950/60 px-2 py-0.5 rounded-md border border-blue-200 dark:border-blue-800">
                                             📥 Bulk Import
+                                          </span>
+                                        )
+                                      }
+                                      if (src.includes('voice')) {
+                                        return (
+                                          <span className="inline-flex items-center gap-1 text-[9px] font-black text-indigo-700 dark:text-indigo-300 bg-indigo-100/80 dark:bg-indigo-950/60 px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800">
+                                            📞 Voice Call
                                           </span>
                                         )
                                       }
@@ -2361,6 +2391,9 @@ function LeadsContent() {
                                 if (srcVal.includes('bulk_import') || srcVal.includes('bulk') || srcVal.includes('import')) {
                                   label = '📥 Bulk Import'
                                   badgeStyle = 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800/60 shadow-2xs'
+                                } else if (srcVal.includes('voice')) {
+                                  label = '📞 Voice Call'
+                                  badgeStyle = 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800/60 shadow-2xs'
                                 } else if (srcVal.includes('inbound') || srcVal.includes('whatsapp') || srcVal.includes('chat')) {
                                   label = '💬 Inbound WhatsApp'
                                   badgeStyle = 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/60 shadow-2xs'
