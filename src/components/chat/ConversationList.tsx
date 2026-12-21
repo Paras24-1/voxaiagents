@@ -990,7 +990,7 @@ const ConversationItem = React.memo(function ConversationItem({
         </p>
 
         {/* Clean Compact Badges Row */}
-        <div className="flex items-center gap-1.5 mt-1.5 overflow-hidden">
+        <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
           {(() => {
             const convStageVal = conv.stage || 'new'
             const matchedStage = stages.find(s => 
@@ -1020,7 +1020,10 @@ const ConversationItem = React.memo(function ConversationItem({
           })()}
 
           {assignedEmployee && (
-            <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded-md uppercase tracking-wider bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300 border border-blue-200/50 truncate shrink-0">
+            <span
+              title={assignedEmployee.name}
+              className="text-[9px] font-extrabold px-1.5 py-0.5 rounded-md uppercase tracking-wider bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300 border border-blue-200/50 truncate max-w-full whitespace-nowrap"
+            >
               👤 {assignedEmployee.name.split(' ')[0]}
             </span>
           )}
