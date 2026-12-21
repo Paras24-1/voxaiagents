@@ -1170,9 +1170,9 @@ app.all('/api/plivo/events', async (req, res) => {
     params.record_url ||
     '';
   const duration = Number(params.Duration || params.BillDuration || params.DialHangupDuration || 0);
-  const hangupCause = params.HangupCauseName || params.HangupCause || params.CallStatus || '';
+  const hangupCause = params.DialStatus || params.DialHangupCause || params.HangupCauseName || params.HangupCause || params.CallStatus || '';
 
-  console.log(`[Plivo Event] CallUUID=${callUuid}, contactId=${contactId}, duration=${duration}, cause=${hangupCause}, recordingUrl=${recordingUrl || 'none'}`);
+  console.log(`[Plivo Event] action=${params.action || ''}, CallUUID=${callUuid}, contactId=${contactId}, duration=${duration}, cause=${hangupCause}, recordingUrl=${recordingUrl || 'none'}`);
 
   if (recordingUrl && callUuid) {
     pendingCallRecordings.set(callUuid, recordingUrl);
@@ -1201,6 +1201,11 @@ app.all('/api/plivo/events', async (req, res) => {
     } catch (err) {
       console.error('[Plivo Event] Error updating call_logs:', err.message);
     }
+  }
+
+  if (params.action === 'dial-ended') {
+    res.type('text/xml');
+    return res.send('<?xml version="1.0" encoding="UTF-8"?><Response><Hangup /></Response>');
   }
 
   res.status(200).send('OK');
@@ -1679,6 +1684,11 @@ app.all('/api/vobiz/events', async (req, res) => {
 <Response>
   <Hangup />
 </Response>`);
+  }
+
+  if (params.action === 'dial-ended') {
+    res.type('text/xml');
+    return res.send('<?xml version="1.0" encoding="UTF-8"?><Response><Hangup /></Response>');
   }
 
   res.status(200).send('OK');
