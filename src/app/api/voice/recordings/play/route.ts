@@ -28,14 +28,12 @@ export async function GET(req: NextRequest) {
     // Forward Range header from browser so audio scrubbing works
     const rangeHeader = req.headers.get('range')
 
+    const plivoId = process.env.PLIVO_AUTH_ID || ''
+    const plivoToken = process.env.PLIVO_AUTH_TOKEN || ''
     const authHeaders: Record<string, string> = isPlivoMedia
-      ? {
-          Authorization:
-            'Basic ' +
-            Buffer.from(
-              `${process.env.PLIVO_AUTH_ID || ''}:${process.env.PLIVO_AUTH_TOKEN || ''}`
-            ).toString('base64'),
-        }
+      ? (plivoId && plivoToken
+          ? { Authorization: 'Basic ' + Buffer.from(`${plivoId}:${plivoToken}`).toString('base64') }
+          : {})
       : {
           'X-Auth-ID': process.env.VOBIZ_AUTH_ID || 'MA_937EKWJ9',
           'X-Auth-Token':

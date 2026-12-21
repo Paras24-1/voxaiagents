@@ -1034,7 +1034,7 @@ app.post(['/api/plivo/incoming', '/api/plivo/incoming/:agentId'], async (req, re
   res.type('text/xml');
   res.send(`<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Record action="${recordCallbackUrl}" method="POST" startOnDialAnswer="true" redirect="false" fileFormat="mp3" maxLength="1800" />
+  <Record action="${recordCallbackUrl}" method="POST" recordSession="true" redirect="false" fileFormat="mp3" maxLength="1800" />
   <Stream bidirectional="true" keepCallAlive="true" contentType="audio/x-mulaw;rate=8000">${wsProtocol}://${host}/plivo-stream/${agentId}?callUuid=${callUuid}&amp;customerPhone=${encodeURIComponent(fromNumber)}</Stream>
   <Hangup />
 </Response>`);
@@ -1130,7 +1130,7 @@ app.post([
   res.type('text/xml');
   res.send(`<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Record action="${recordCallbackUrl}" method="POST" startOnDialAnswer="true" redirect="false" fileFormat="mp3" maxLength="1800" />
+  <Record action="${recordCallbackUrl}" method="POST" recordSession="true" redirect="false" fileFormat="mp3" maxLength="1800" />
   <Stream bidirectional="true" keepCallAlive="true" contentType="audio/x-mulaw;rate=8000">${streamUrl}</Stream>
   <Hangup />
 </Response>`);
@@ -3510,12 +3510,6 @@ wss.on('connection', async (ws, request) => {
           logToPhone = customerPhone || fromPhone;
         }
 
-        const finalRecordingUrl = callSid ? (pendingCallRecordings.get(callSid) || null) : null;
-        if (finalRecordingUrl && callSid) {
-          console.log(`[Supabase] Found pending recording URL for callSid ${callSid}: ${finalRecordingUrl}`);
-          pendingCallRecordings.delete(callSid);
-        }
-
         const debugLogs = callSid ? (callDebugLogs.get(callSid) || []) : [];
         if (callSid) {
           callDebugLogs.delete(callSid);
@@ -3603,6 +3597,12 @@ wss.on('connection', async (ws, request) => {
         const isVoicemail = !!mergedLeadDetails.is_voicemail || String(mergedLeadDetails.is_voicemail).toLowerCase() === 'true';
         const finalStatus = isVoicemail ? 'voicemail' : 'completed';
 
+        const finalRecordingUrl = callSid ? (pendingCallRecordings.get(callSid) || null) : null;
+        if (finalRecordingUrl && callSid) {
+          console.log(`[Supabase] Found pending recording URL for callSid ${callSid}: ${finalRecordingUrl}`);
+          pendingCallRecordings.delete(callSid);
+        }
+
         const { error } = await supabase
           .from('call_logs')
           .insert({
@@ -3618,6 +3618,37 @@ wss.on('connection', async (ws, request) => {
             recording_url: finalRecordingUrl,
             lead_details: Object.keys(displayLeadDetails).length > 0 ? displayLeadDetails : null
           });
+
+        // Fallback: if Plivo recording webhook hasn't arrived yet, poll Plivo Recording API once after 4s
+        if (!finalRecordingUrl && callSid && pathname.startsWith('/plivo-stream')) {
+          const plivoAuthId = process.env.PLIVO_AUTH_ID;
+          const plivoAuthToken = process.env.PLIVO_AUTH_TOKEN;
+          if (plivoAuthId && plivoAuthToken) {
+            setTimeout(async () => {
+              try {
+                const cachedAfterWait = pendingCallRecordings.get(callSid);
+                if (cachedAfterWait) {
+                  pendingCallRecordings.delete(callSid);
+                  await supabase.from('call_logs').update({ recording_url: cachedAfterWait }).eq('call_sid', callSid);
+                  return;
+                }
+                const recRes = await fetch(`https://api.plivo.com/v1/Account/${plivoAuthId}/Recording/?call_uuid=${encodeURIComponent(callSid)}`, {
+                  headers: { Authorization: getPlivoAuthHeader(plivoAuthId, plivoAuthToken) }
+                });
+                if (recRes.ok) {
+                  const recData = await recRes.json();
+                  const recUrl = recData?.objects?.[0]?.recording_url;
+                  if (recUrl) {
+                    await supabase.from('call_logs').update({ recording_url: recUrl }).eq('call_sid', callSid);
+                    console.log(`[Plivo Recording Fallback] Backfilled recording_url for ${callSid}`);
+                  }
+                }
+              } catch (e) {
+                console.error('[Plivo Recording Fallback] Error:', e.message);
+              }
+            }, 4000);
+          }
+        }
           
         if (error) {
           console.error('[Supabase] Error writing call log:', error.message);

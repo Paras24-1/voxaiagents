@@ -795,7 +795,10 @@ function VoiceDashboardContent() {
                     const isExpanded = expandedLogId === log.id
                     return (
                       <React.Fragment key={log.id}>
-                        <tr className="hover:bg-gray-50/30 dark:hover:bg-gray-850/20 transition-all">
+                        <tr
+                          onClick={() => setExpandedLogId(isExpanded ? null : log.id)}
+                          className="hover:bg-gray-50/50 dark:hover:bg-gray-850/40 transition-all cursor-pointer"
+                        >
                           <td className="px-5 py-3.5 whitespace-nowrap align-middle">
                             <div className="flex flex-col items-start gap-1">
                               {getStatusBadge(log.status)}
@@ -837,9 +840,18 @@ function VoiceDashboardContent() {
                           </td>
                           <td className="px-5 py-3.5 text-right align-middle select-none">
                             <button
-                              onClick={() => setExpandedLogId(isExpanded ? null : log.id)}
-                              className="p-1 text-gray-400 hover:text-emerald-500 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors inline-flex items-center gap-1 font-bold text-[10px] uppercase tracking-wide border border-transparent hover:border-gray-150"
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                setExpandedLogId(isExpanded ? null : log.id)
+                              }}
+                              className="p-1.5 text-gray-500 hover:text-emerald-600 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors inline-flex items-center gap-1.5 font-bold text-[10px] uppercase tracking-wide border border-transparent hover:border-gray-150"
                             >
+                              {log.recording_url && (
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
+                                  Play
+                                </span>
+                              )}
                               Transcript
                               {isExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
                             </button>
