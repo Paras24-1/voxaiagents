@@ -34,6 +34,11 @@ function setCached<T>(map: Map<string, CacheEntry<T>>, key: string, value: T, tt
   map.set(key, { value, expiresAt: Date.now() + ttl })
 }
 
+// Orgs where incoming conversations should stay unassigned until n8n assigns by product category
+const SKIP_ROUND_ROBIN_ORGS = new Set<string>([
+  '4645560a-6215-4d92-bbad-a966dbae8ed6', // Bridal Tassel
+])
+
 // Secondary WhatsApp phone_number_id / waba_id -> org_id mappings for tenants running multiple WABAs/numbers
 const SECONDARY_WHATSAPP_ORG_MAP: Record<string, string> = {
   '235529944907615': '4eb73b27-8a05-425c-bd85-965ddd7b2979', // Li-Mat Coexistence phone_number_id
@@ -537,7 +542,7 @@ export async function POST(req: NextRequest) {
     // 2. Get next employee only for NEW conversations
     let assignedTo = existing?.assigned_to || null
 
-    if (direction === 'incoming' && !assignedTo) {
+    if (direction === 'incoming' && !assignedTo && !SKIP_ROUND_ROBIN_ORGS.has(orgId)) {
       assignedTo = await getNextEmployee(orgId)
     }
 
