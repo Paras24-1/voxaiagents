@@ -22,7 +22,7 @@ export async function DELETE(
     // Verify ownership of conversation first
     const { data: conv } = await supabaseAdmin
       .from('conversations')
-      .select('id, assigned_to')
+      .select('id, assigned_to, platform')
       .eq('id', id)
       .eq('org_id', profile.orgId)
       .maybeSingle()
@@ -35,27 +35,47 @@ export async function DELETE(
       return NextResponse.json({ error: 'Forbidden: You can only delete conversations assigned to you' }, { status: 403 })
     }
 
+    const { searchParams } = new URL(req.url)
+    const isPermanent = searchParams.get('permanent') === 'true'
+
+    // IMPORTANT: Never delete CRM Lead records (`leads` / `lead_activities`) when deleting a chat!
+    if (!isPermanent) {
+      // Soft-delete into Trash Can so chat & messages can be recovered later
+      const currentPlatform = conv.platform || 'whatsapp'
+      const trashedPlatform = currentPlatform.startsWith('deleted:')
+        ? currentPlatform
+        : `deleted:${currentPlatform}`
+
+      const { error } = await supabaseAdmin
+        .from('conversations')
+        .update({
+          platform: trashedPlatform,
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', id)
+        .eq('org_id', profile.orgId)
+
+      if (error) throw error
+
+      invalidateUnifiedCache(profile.orgId)
+      return NextResponse.json({ success: true, soft_deleted: true })
+    }
+
+    // Permanent delete (from Trash Can): NEVER delete CRM leads or lead_activities.
+    // Detach conversation_id on the lead if possible so the CRM record survives intact.
+    await supabaseAdmin
+      .from('leads')
+      .update({ conversation_id: null })
+      .eq('conversation_id', id)
+      .eq('org_id', profile.orgId)
+
     // 1. Delete assignment logs associated with this conversation
     await supabaseAdmin.from('assignment_logs').delete().eq('conversation_id', id)
 
     // 2. Delete conversation assignments associated with this conversation
     await supabaseAdmin.from('conversation_assignments').delete().eq('conversation_id', id)
 
-    // 3. Since lead_activities is a child table referencing leads, find lead ID and delete activities first
-    const { data: lead } = await supabaseAdmin
-      .from('leads')
-      .select('id')
-      .eq('conversation_id', id)
-      .maybeSingle()
-
-    if (lead) {
-      await supabaseAdmin.from('lead_activities').delete().eq('lead_id', lead.id)
-    }
-
-    // 4. Delete leads
-    await supabaseAdmin.from('leads').delete().eq('conversation_id', id)
-
-    // 5. Delete messages
+    // 3. Delete messages
     await supabaseAdmin.from('messages').delete().eq('conversation_id', id)
 
     const { error } = await supabaseAdmin
@@ -66,7 +86,8 @@ export async function DELETE(
 
     if (error) throw error
 
-    return NextResponse.json({ success: true })
+    invalidateUnifiedCache(profile.orgId)
+    return NextResponse.json({ success: true, soft_deleted: false })
   } catch (err) {
     return NextResponse.json({ error: String(err) }, { status: 500 })
   }

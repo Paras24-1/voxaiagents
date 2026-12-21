@@ -22,6 +22,7 @@ export async function GET(req: NextRequest) {
     const assignedTo   = searchParams.get('assigned_to')   || ''
     const assignFilter = searchParams.get('assign_filter') || ''
     const categoryFilter = (searchParams.get('category')  || searchParams.get('osmo_category') || '').toLowerCase().trim()
+    const onlyDeleted    = searchParams.get('deleted') === 'true'
 
     const limit = Math.min(parseInt(searchParams.get('limit') || '50', 10), 1000)
     const offset = parseInt(searchParams.get('offset') || '0', 10)
@@ -49,9 +50,16 @@ export async function GET(req: NextRequest) {
         .select('*, leads(*)')
     }
 
-    query = query
-      .eq('org_id', orgId)
-      .or('platform.is.null,platform.neq.crm_import,last_message.not.is.null')
+    if (onlyDeleted) {
+      query = query
+        .eq('org_id', orgId)
+        .like('platform', 'deleted:%')
+    } else {
+      query = query
+        .eq('org_id', orgId)
+        .or('platform.is.null,platform.not.like.deleted:%')
+        .or('platform.is.null,platform.neq.crm_import,last_message.not.is.null')
+    }
 
     if (isStaffEmployee) {
       query = query.eq('assigned_to', userId)

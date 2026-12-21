@@ -4,7 +4,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { Conversation, Stage } from '@/types'
 import { useConversations } from '@/hooks'
 import { formatDistanceToNow } from 'date-fns'
-import { Search, Filter, Wifi, Trash2, X, UserPlus, Ban, ChevronDown, CheckCheck, CheckSquare, Square, Send, Clock, ListChecks, Paperclip, AlertTriangle, CheckCircle2, MessageSquare, Check, Bot, User, BookOpen } from 'lucide-react'
+import { Search, Filter, Wifi, Trash2, X, UserPlus, Ban, ChevronDown, CheckCheck, CheckSquare, Square, Send, Clock, ListChecks, Paperclip, AlertTriangle, CheckCircle2, MessageSquare, Check, Bot, User, BookOpen, RotateCcw } from 'lucide-react'
 import { useOrg } from '@/contexts/OrgContext'
 import { supabase, fetchWithAuth } from '@/lib/supabaseClient'
 import { motion } from 'framer-motion'
@@ -121,6 +121,11 @@ export default function ConversationList({ selectedId, onSelect, onDelete }: Pro
 
   const [confirmId, setConfirmId] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
+  const [showTrash, setShowTrash] = useState(false)
+  const [trashedConvs, setTrashedConvs] = useState<Conversation[]>([])
+  const [loadingTrash, setLoadingTrash] = useState(false)
+  const [restoringId, setRestoringId] = useState<string | null>(null)
+  const [purgingId, setPurgingId] = useState<string | null>(null)
   const [showAddLead, setShowAddLead] = useState(false)
   const [employees, setEmployees] = useState<Employee[]>([])
 
@@ -289,6 +294,65 @@ export default function ConversationList({ selectedId, onSelect, onDelete }: Pro
     setConfirmId(id)
   }
 
+  const fetchTrash = useCallback(async () => {
+    setLoadingTrash(true)
+    try {
+      const res = await fetchWithAuth(`/api/conversations?deleted=true&limit=100&_t=${Date.now()}`, { cache: 'no-store' })
+      if (res.ok) {
+        const data = await res.json()
+        const list = Array.isArray(data) ? data : (data.conversations || data.data || [])
+        setTrashedConvs(list)
+      }
+    } catch (err) {
+      console.error('Failed to fetch trash:', err)
+    } finally {
+      setLoadingTrash(false)
+    }
+  }, [])
+
+  const openTrash = () => {
+    setShowTrash(true)
+    fetchTrash()
+  }
+
+  const handleRestoreConv = async (id: string) => {
+    setRestoringId(id)
+    try {
+      const res = await fetchWithAuth(`/api/conversations/${id}/restore`, { method: 'POST' })
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}))
+        alert(err.error || 'Failed to restore chat')
+        return
+      }
+      setTrashedConvs(prev => prev.filter(c => c.id !== id))
+      refetch()
+    } catch (err) {
+      console.error('Restore error:', err)
+      alert('Failed to restore chat')
+    } finally {
+      setRestoringId(null)
+    }
+  }
+
+  const handlePermanentDeleteConv = async (id: string) => {
+    if (!window.confirm('Permanently delete this chat and its messages? The CRM Lead record will NOT be deleted.')) return
+    setPurgingId(id)
+    try {
+      const res = await fetchWithAuth(`/api/conversations/${id}?permanent=true`, { method: 'DELETE' })
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}))
+        alert(err.error || 'Failed to delete chat permanently')
+        return
+      }
+      setTrashedConvs(prev => prev.filter(c => c.id !== id))
+    } catch (err) {
+      console.error('Permanent delete error:', err)
+      alert('Failed to delete chat permanently')
+    } finally {
+      setPurgingId(null)
+    }
+  }
+
   const confirmDelete = async () => {
     if (!confirmId) return
     setDeleting(true)
@@ -366,13 +430,13 @@ export default function ConversationList({ selectedId, onSelect, onDelete }: Pro
         <div className="absolute inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
           <div className="bg-white dark:bg-gray-900 rounded-2xl p-5 w-full max-w-xs shadow-2xl border border-gray-200 dark:border-gray-800">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-sm font-bold text-gray-900 dark:text-white">Delete Conversation?</h3>
+              <h3 className="text-sm font-bold text-gray-900 dark:text-white">Move Chat to Trash?</h3>
               <button onClick={() => setConfirmId(null)} className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 p-1 rounded-lg">
                 <X className="w-4 h-4" />
               </button>
             </div>
             <p className="text-xs text-gray-500 dark:text-gray-400 mb-4 leading-relaxed">
-              This will permanently delete the conversation and all messages. This action cannot be undone.
+              This chat will be moved to the <strong>Trash Can</strong> where you can recover it anytime. The <strong>CRM Lead record will NOT be deleted</strong>.
             </p>
             <div className="flex gap-2">
               <button
@@ -386,8 +450,72 @@ export default function ConversationList({ selectedId, onSelect, onDelete }: Pro
                 disabled={deleting}
                 className="flex-1 px-3 py-2 text-xs font-bold rounded-xl bg-red-500 hover:bg-red-600 text-white disabled:opacity-50 transition-colors shadow-sm"
               >
-                {deleting ? 'Deleting...' : 'Delete'}
+                {deleting ? 'Moving...' : 'Move to Trash'}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Trash Can Modal */}
+      {showTrash && (
+        <div className="absolute inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-3">
+          <div className="bg-white dark:bg-gray-900 rounded-2xl w-full max-w-sm max-h-[85%] flex flex-col shadow-2xl border border-gray-200 dark:border-gray-800 overflow-hidden">
+            <div className="p-4 border-b border-gray-200 dark:border-gray-800 flex items-center justify-between bg-gray-50 dark:bg-gray-950/60">
+              <div className="flex items-center gap-2">
+                <Trash2 className="w-4 h-4 text-red-500" />
+                <div>
+                  <h3 className="text-sm font-bold text-gray-900 dark:text-white leading-none">Trash Can</h3>
+                  <p className="text-[10px] text-gray-500 dark:text-gray-400 mt-1">Recover deleted chats · CRM Leads are safe</p>
+                </div>
+              </div>
+              <button onClick={() => setShowTrash(false)} className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 p-1.5 rounded-lg cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-3 space-y-2">
+              {loadingTrash ? (
+                <div className="py-10 text-center text-xs text-gray-400">Loading deleted chats...</div>
+              ) : trashedConvs.length === 0 ? (
+                <div className="py-10 text-center">
+                  <Trash2 className="w-8 h-8 mx-auto text-gray-300 dark:text-gray-700 mb-2" />
+                  <p className="text-xs font-semibold text-gray-500 dark:text-gray-400">Trash is empty</p>
+                </div>
+              ) : (
+                trashedConvs.map(conv => (
+                  <div key={conv.id} className="p-3 rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50/70 dark:bg-gray-950/50 flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-bold text-gray-900 dark:text-white truncate">{conv.name || conv.phone_number}</p>
+                      <p className="text-[10px] text-gray-500 dark:text-gray-400 font-mono truncate">{conv.phone_number}</p>
+                      {conv.last_message && (
+                        <p className="text-[11px] text-gray-500 dark:text-gray-400 truncate mt-1">{conv.last_message}</p>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleRestoreConv(conv.id)}
+                        disabled={restoringId === conv.id}
+                        className="px-2 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-[10px] font-bold flex items-center gap-1 disabled:opacity-50 cursor-pointer"
+                        title="Restore chat"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>{restoringId === conv.id ? '...' : 'Restore'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handlePermanentDeleteConv(conv.id)}
+                        disabled={purgingId === conv.id}
+                        className="p-1.5 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-500 hover:bg-red-100 dark:hover:bg-red-900/50 border border-red-200/50 dark:border-red-900/50 disabled:opacity-50 cursor-pointer"
+                        title="Delete chat forever (CRM Lead stays)"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </div>
@@ -423,6 +551,14 @@ export default function ConversationList({ selectedId, onSelect, onDelete }: Pro
             >
               <CheckSquare className="w-3.5 h-3.5 shrink-0" />
               <span>{isMultiSelect ? 'Done' : 'Select'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={openTrash}
+              className="p-1.5 rounded-xl text-gray-500 dark:text-gray-400 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 transition-all shadow-xs shrink-0 cursor-pointer"
+              title="Trash Can (Recover Deleted Chats)"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
