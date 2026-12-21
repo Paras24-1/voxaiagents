@@ -11,7 +11,7 @@ import SettingsPanel from '@/components/admin/SettingsPanel'
 import { supabase } from '@/lib/supabaseClient'
 import { 
   Menu, X, BarChart2, MessageSquare, Calendar, Users, 
-  Send, Sun, Moon, Settings, LogOut, Package, PhoneCall, ShoppingBag, Mail, Shield, MessageCircle, Globe, GitBranch, Brain, Sparkles, Megaphone, Share2
+  Send, Sun, Moon, Settings, LogOut, Package, PhoneCall, ShoppingBag, Mail, Shield, MessageCircle, Globe, GitBranch, Brain, Sparkles, Megaphone, Share2, Trash2
 } from 'lucide-react'
 
 export default function Sidebar() {
@@ -229,6 +229,12 @@ export default function Sidebar() {
       href: '/scraper',
       icon: Globe,
       visible: !isVoiceOnly
+    },
+    {
+      name: 'Trash',
+      href: '/trash',
+      icon: Trash2,
+      visible: true
     }
   ]
 
