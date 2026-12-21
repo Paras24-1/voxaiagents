@@ -2177,7 +2177,7 @@ function CampaignAnalyticsTab() {
                                 controls
                                 preload="metadata"
                                 className="h-8 max-w-[210px] rounded-lg"
-                                src={lead.recording_url}
+                                src={`/api/voice/recordings/play?url=${encodeURIComponent(lead.recording_url)}`}
                               />
                             ) : lead.answered ? (
                               <span className="text-[10px] text-gray-400 italic">Processing audio...</span>

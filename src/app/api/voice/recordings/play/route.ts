@@ -9,9 +9,16 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Missing parameter: url' }, { status: 400 })
     }
 
-    // SSRF protection: only allow streaming from Plivo or legacy Vobiz media storage domains
-    const isPlivoMedia = url.startsWith('https://media.plivo.com/')
-    const isVobizMedia = url.startsWith('https://media.vobiz.ai/')
+    // SSRF protection: only allow HTTPS streaming from Plivo (including regional subdomains like aps1.media.plivo.com) or legacy Vobiz media domains
+    let parsedUrl: URL
+    try {
+      parsedUrl = new URL(url)
+    } catch {
+      return NextResponse.json({ error: 'Invalid media URL' }, { status: 400 })
+    }
+    const hostname = parsedUrl.hostname.toLowerCase()
+    const isPlivoMedia = parsedUrl.protocol === 'https:' && (hostname === 'media.plivo.com' || hostname.endsWith('.media.plivo.com'))
+    const isVobizMedia = parsedUrl.protocol === 'https:' && (hostname === 'media.vobiz.ai' || hostname.endsWith('.media.vobiz.ai'))
     if (!isPlivoMedia && !isVobizMedia) {
       return NextResponse.json({ error: 'Invalid media URL domain' }, { status: 400 })
     }
