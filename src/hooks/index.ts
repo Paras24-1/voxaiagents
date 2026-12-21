@@ -412,6 +412,15 @@ export function useMessages(conversationId: string | null) {
 
   const bottomRef = useRef<HTMLDivElement>(null)
 
+  const isMatchingOptimistic = (pendingMsg: Message, realMsg: Message) => {
+    if (!pendingMsg.pending || pendingMsg.direction !== realMsg.direction) return false
+    if ((pendingMsg.message || '') !== (realMsg.message || '')) return false
+    if ((pendingMsg.media_url || null) !== (realMsg.media_url || null)) return false
+    const t1 = new Date(pendingMsg.timestamp).getTime()
+    const t2 = new Date(realMsg.timestamp).getTime()
+    return Math.abs(t2 - t1) < 60_000
+  }
+
   const addOptimisticMessage = useCallback((msg: Message) => {
     setMessages(prev => [...prev, msg])
   }, [])
@@ -420,6 +429,11 @@ export function useMessages(conversationId: string | null) {
     setMessages(prev => {
       if (!confirmedMsg) {
         return prev.map(m => m.id === tempId ? { ...m, failed: true, pending: false } : m)
+      }
+      // If Realtime INSERT already added confirmedMsg, drop the temp optimistic copy instead of duplicating
+      const alreadyExists = prev.some(m => m.id === confirmedMsg.id)
+      if (alreadyExists) {
+        return prev.filter(m => m.id !== tempId)
       }
       return prev.map(m => m.id === tempId ? { ...confirmedMsg, pending: false } : m)
     })
@@ -457,7 +471,9 @@ export function useMessages(conversationId: string | null) {
           })
           
           pendingMessages.forEach(pMsg => {
-            if (!existingMap.has(pMsg.id)) {
+            if (existingMap.has(pMsg.id)) return
+            const alreadyInDb = data.some((dbMsg: Message) => isMatchingOptimistic(pMsg, dbMsg))
+            if (!alreadyInDb) {
               existingMap.set(pMsg.id, pMsg)
             }
           })
@@ -535,6 +551,12 @@ export function useMessages(conversationId: string | null) {
             const newMsg = payload.new as Message
             setMessages((prev) => {
               if (prev.some(m => m.id === newMsg.id)) return prev
+              const optimisticIdx = prev.findIndex(m => isMatchingOptimistic(m, newMsg))
+              if (optimisticIdx !== -1) {
+                const next = [...prev]
+                next[optimisticIdx] = { ...newMsg, pending: false }
+                return next
+              }
               return [...prev, newMsg]
             })
             setTimeout(() => {
