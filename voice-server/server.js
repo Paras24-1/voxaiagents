@@ -2591,12 +2591,23 @@ wss.on('connection', async (ws, request) => {
           })
         });
 
+        const plivoBodyText = await plivoResponse.text();
         if (!plivoResponse.ok) {
-          const errText = await plivoResponse.text();
-          throw new Error(`Plivo API returned ${plivoResponse.status}: ${errText}`);
+          throw new Error(`Plivo API returned ${plivoResponse.status}: ${plivoBodyText}`);
         }
-        console.log(`[Plivo Transfer] Call ${callSid} redirected successfully to ${targetNumber}`);
+        console.log(`[Plivo Transfer] Call ${callSid} redirected successfully to ${targetNumber}. Response: ${plivoBodyText}`);
         success = true;
+
+        // Release <Stream keepCallAlive="true"> lock so Plivo immediately executes aleg_url
+        setTimeout(() => {
+          try {
+            flushPlivoQueue();
+            if (ws.readyState === WebSocket.OPEN) ws.close(1000, 'Transferring call');
+            if (geminiWs.readyState === WebSocket.OPEN) geminiWs.close(1000, 'Transferring call');
+          } catch (closeErr) {
+            console.error('[Plivo Transfer] Error closing stream sockets:', closeErr.message);
+          }
+        }, 150);
       } else if (pathname === '/webRTC-stream') {
         ws.send(JSON.stringify({
           event: 'callTransferSimulated',
