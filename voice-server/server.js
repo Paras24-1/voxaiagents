@@ -3185,11 +3185,22 @@ wss.on('connection', async (ws, request) => {
               }
             });
 
-            // Terminate connection shortly after returning tool result
-            setTimeout(() => {
-              console.log(`[Gemini ToolCall] Closing websocket stream to hang up call...`);
-              ws.close();
-            }, 600);
+            // Wait for any remaining queued audio to finish playing before hanging up (max 7s)
+            const endRequestedAt = Date.now();
+            const waitAndClose = () => {
+              const queuedFrames = typeof plivoAudioQueue !== 'undefined' ? plivoAudioQueue.length : 0;
+              if (queuedFrames > 0 && Date.now() - endRequestedAt < 6000) {
+                setTimeout(waitAndClose, 250);
+                return;
+              }
+              setTimeout(() => {
+                if (ws.readyState === WebSocket.OPEN) {
+                  console.log(`[Gemini ToolCall] Closing websocket stream to hang up call...`);
+                  ws.close();
+                }
+              }, 1000);
+            };
+            setTimeout(waitAndClose, 800);
           } else if (fc.name === 'submitLeadDetails') {
             console.log(`[Gemini ToolCall] submitLeadDetails invoked with args:`, JSON.stringify(fc.args));
             let success = false;
