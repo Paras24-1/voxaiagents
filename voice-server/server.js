@@ -2000,9 +2000,26 @@ async function syncVoiceLeadToCrm(agentConfig, customerPhone, displayLeadDetails
 
     const extractedName =
       displayLeadDetails?.patient_name ||
+      displayLeadDetails?.caller_name ||
       displayLeadDetails?.name ||
       displayLeadDetails?.full_name ||
       null;
+
+    // Resolve custom category (e.g. osmo_dealer, dealer, customer, technician, dead_lead, unfiltered)
+    const validOsmoCategories = ['osmo_dealer', 'dealer', 'customer', 'technician', 'dead_lead', 'unfiltered'];
+    let resolvedCategory = String(displayLeadDetails?.osmo_category || displayLeadDetails?.category || '').toLowerCase().trim().replace(/\s+/g, '_');
+    const intentStr = String(displayLeadDetails?.caller_intent || '').toLowerCase().trim();
+    if (!validOsmoCategories.includes(resolvedCategory)) {
+      if (intentStr === 'new_purchase' || intentStr === 'service_complaint' || intentStr === 'spare_part') {
+        resolvedCategory = 'customer';
+      } else if (intentStr === 'dealership') {
+        resolvedCategory = 'dealer';
+      } else if (intentStr === 'technician_job') {
+        resolvedCategory = 'technician';
+      } else {
+        resolvedCategory = '';
+      }
+    }
 
     // Derive universal Lead Score (0-100) & Lead Quality (HOT/WARM/COLD) for voice leads
     let voiceScore = Number(displayLeadDetails?.lead_score);
@@ -2012,7 +2029,7 @@ async function syncVoiceLeadToCrm(agentConfig, customerPhone, displayLeadDetails
       const opdStr = String(displayLeadDetails?.opd_visit || '').toLowerCase();
       const isVoicemail = finalStatus === 'voicemail' || displayLeadDetails?.is_voicemail === true;
 
-      if (isVoicemail || callDuration < 10 || opdStr.includes('not interested') || displayLeadDetails?.interested === false) {
+      if (isVoicemail || callDuration < 10 || opdStr.includes('not interested') || displayLeadDetails?.interested === false || resolvedCategory === 'dead_lead') {
         voiceScore = 15;
       } else if (
         priorityStr.includes('priority 1') ||
@@ -2021,11 +2038,14 @@ async function syncVoiceLeadToCrm(agentConfig, customerPhone, displayLeadDetails
         statusStr.includes('booked') ||
         statusStr.includes('emergency') ||
         opdStr === 'interested' ||
+        intentStr === 'new_purchase' ||
+        intentStr === 'dealership' ||
+        intentStr === 'spare_part' ||
         displayLeadDetails?.interested === true ||
         displayLeadDetails?.human_callback_promised === true
       ) {
         voiceScore = 85;
-      } else if (callDuration >= 30 || priorityStr.includes('priority') || statusStr.includes('verification')) {
+      } else if (callDuration >= 30 || priorityStr.includes('priority') || statusStr.includes('verification') || intentStr === 'service_complaint' || intentStr === 'technician_job') {
         voiceScore = 45;
       } else {
         voiceScore = 20;
@@ -2035,6 +2055,7 @@ async function syncVoiceLeadToCrm(agentConfig, customerPhone, displayLeadDetails
 
     const voiceMeta = {
       ...displayLeadDetails,
+      ...(resolvedCategory ? { osmo_category: resolvedCategory, lead_type: resolvedCategory, category: resolvedCategory } : {}),
       lead_score: voiceScore,
       lead_quality: voiceQuality,
       lead_temperature: voiceQuality,
@@ -2048,27 +2069,29 @@ async function syncVoiceLeadToCrm(agentConfig, customerPhone, displayLeadDetails
 
     const { data: existingLead } = await targetDb
       .from('leads')
-      .select('id, name, notes, metadata')
+      .select('id, name, notes, metadata, osmo_category')
       .eq('org_id', crmOrgId)
       .ilike('phone_number', `%${last10}`)
       .or('is_deleted.is.null,is_deleted.eq.false')
       .limit(1)
       .maybeSingle();
 
+    let savedLeadId = existingLead?.id || null;
     if (existingLead) {
       const existingMeta = typeof existingLead.metadata === 'object' && existingLead.metadata ? existingLead.metadata : {};
       await targetDb
         .from('leads')
         .update({
           ...(extractedName && !existingLead.name ? { name: extractedName } : {}),
+          ...(resolvedCategory ? { osmo_category: resolvedCategory } : {}),
           ...(displayLeadDetails?.notes && !existingLead.notes ? { notes: displayLeadDetails.notes } : {}),
           metadata: { ...existingMeta, ...voiceMeta },
           updated_at: new Date().toISOString()
         })
         .eq('id', existingLead.id);
-      console.log(`[Lead CRM] Updated existing lead ${existingLead.id} for ${last10}`);
+      console.log(`[Lead CRM] Updated existing lead ${existingLead.id} for ${last10} (category: ${resolvedCategory || 'unchanged'})`);
     } else {
-      const { error: insertErr } = await targetDb
+      const { data: insertedLead, error: insertErr } = await targetDb
         .from('leads')
         .insert({
           org_id: crmOrgId,
@@ -2076,18 +2099,153 @@ async function syncVoiceLeadToCrm(agentConfig, customerPhone, displayLeadDetails
           name: extractedName,
           stage: 'new',
           source: 'voice_call',
+          ...(resolvedCategory ? { osmo_category: resolvedCategory } : {}),
           notes: displayLeadDetails?.notes || null,
           metadata: voiceMeta
-        });
+        })
+        .select('id')
+        .maybeSingle();
       if (insertErr) {
         console.error('[Lead CRM] Error inserting voice lead:', insertErr.message);
       } else {
-        console.log(`[Lead CRM] Inserted new voice lead for ${cleanDigits} in org ${crmOrgId}`);
+        savedLeadId = insertedLead?.id || null;
+        console.log(`[Lead CRM] Inserted new voice lead for ${cleanDigits} in org ${crmOrgId} (category: ${resolvedCategory || 'none'})`);
       }
+    }
+
+    // Post-call partner/technician routing & WhatsApp follow-up automation (when pincode/intent present)
+    if (savedLeadId && (intentStr || displayLeadDetails?.wants_whatsapp_catalog)) {
+      runPostCallWhatsAppAutomation(targetDb, crmOrgId, savedLeadId, agentConfig, cleanDigits, extractedName, displayLeadDetails, voiceMeta).catch((err) => {
+        console.error('[Post-Call Automation] Error:', err.message);
+      });
     }
   } catch (err) {
     console.error('[Lead CRM] Failed to sync voice lead:', err.message);
   }
+}
+
+// Post-call WhatsApp follow-up + Local Partner/Technician routing by pincode
+async function runPostCallWhatsAppAutomation(targetDb, crmOrgId, leadId, agentConfig, callerPhone, callerName, details, existingMeta) {
+  const { data: settings } = await targetDb
+    .from('organization_settings')
+    .select('whatsapp_token, whatsapp_phone_id')
+    .eq('org_id', crmOrgId)
+    .maybeSingle();
+
+  const whatsappNumRaw = String(details?.whatsapp_number || callerPhone || '').replace(/\D/g, '');
+  const targetWa = whatsappNumRaw.length === 10 ? `91${whatsappNumRaw}` : whatsappNumRaw;
+  const pincode = String(details?.pincode || '').replace(/\D/g, '').slice(0, 6);
+  const intent = String(details?.caller_intent || '').toLowerCase();
+
+  let matchedPartner = null;
+  let matchedTechnician = null;
+
+  if (pincode.length === 6) {
+    const { data: partners } = await targetDb
+      .from('leads')
+      .select('id, name, phone_number, osmo_category, metadata')
+      .eq('org_id', crmOrgId)
+      .in('osmo_category', ['osmo_dealer', 'technician'])
+      .filter('metadata->>pincode', 'eq', pincode)
+      .limit(10);
+
+    if (Array.isArray(partners)) {
+      matchedPartner = partners.find((p) => p.osmo_category === 'osmo_dealer') || null;
+      matchedTechnician = partners.find((p) => p.osmo_category === 'technician') || null;
+    }
+  }
+
+  // Check if intro/catalog was already sent recently to avoid duplicate sends
+  let alreadySentCatalog = false;
+  if (targetWa.length >= 10) {
+    const { data: conv } = await targetDb
+      .from('conversations')
+      .select('id')
+      .eq('org_id', crmOrgId)
+      .ilike('phone_number', `%${targetWa.slice(-10)}`)
+      .limit(1)
+      .maybeSingle();
+    if (conv?.id) {
+      const { data: recentMsgs } = await targetDb
+        .from('messages')
+        .select('id, content')
+        .eq('conversation_id', conv.id)
+        .eq('sender', 'bot')
+        .order('timestamp', { ascending: false })
+        .limit(10);
+      alreadySentCatalog = (recentMsgs || []).some((m) =>
+        /catalog|brochure|osmo ro/i.test(String(m.content || ''))
+      );
+    }
+  }
+
+  const sendWhatsAppText = async (toPhone, bodyText) => {
+    if (!settings?.whatsapp_token || !settings?.whatsapp_phone_id || !toPhone) return false;
+    try {
+      const res = await fetch(`https://graph.facebook.com/v21.0/${settings.whatsapp_phone_id}/messages`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${settings.whatsapp_token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          messaging_product: 'whatsapp',
+          to: toPhone,
+          type: 'text',
+          text: { body: bodyText }
+        })
+      });
+      if (!res.ok) {
+        const txt = await res.text().catch(() => '');
+        console.warn(`[Post-Call WhatsApp] Send to ${toPhone} returned ${res.status}: ${txt}`);
+        return false;
+      }
+      return true;
+    } catch (e) {
+      console.warn(`[Post-Call WhatsApp] Error sending to ${toPhone}:`, e.message);
+      return false;
+    }
+  };
+
+  let callerWaSent = false;
+  if ((details?.wants_whatsapp_catalog === true || String(details?.wants_whatsapp_catalog).toLowerCase() === 'true') && !alreadySentCatalog && targetWa.length >= 10) {
+    const partnerLine = (intent === 'new_purchase' && matchedPartner)
+      ? `\n\nYour local Osmo RO partner (${matchedPartner.name || 'Partner'}): +${String(matchedPartner.phone_number).replace(/\D/g, '')}`
+      : '';
+    const msg = `Namaste ${callerName || 'Sir/Ma\'am'}, thank you for calling Osmo RO Systems! As discussed on the call, our team is sharing your requested product details.${partnerLine}\n\nFor any assistance, reply here.`;
+    callerWaSent = await sendWhatsAppText(targetWa, msg);
+  }
+
+  // Notify matched partner / technician / sales team
+  const summaryNote = `New Voice Lead (${intent || 'enquiry'}): ${callerName || 'Caller'} | +${targetWa} | Pincode: ${pincode || 'N/A'} | ${details?.call_summary || details?.notes || ''}`;
+  if (intent === 'new_purchase' && matchedPartner?.phone_number) {
+    await sendWhatsAppText(String(matchedPartner.phone_number).replace(/\D/g, ''), summaryNote);
+  } else if (intent === 'service_complaint') {
+    if (matchedTechnician?.phone_number) {
+      await sendWhatsAppText(String(matchedTechnician.phone_number).replace(/\D/g, ''), `Service Job: ${summaryNote}`);
+    }
+    if (matchedPartner?.phone_number) {
+      await sendWhatsAppText(String(matchedPartner.phone_number).replace(/\D/g, ''), `Service Alert: ${summaryNote}`);
+    }
+    if (!matchedTechnician && !matchedPartner && agentConfig?.transfer_number) {
+      await sendWhatsAppText(String(agentConfig.transfer_number).replace(/\D/g, ''), `Unassigned Service Alert (Sales): ${summaryNote}`);
+    }
+  } else if (intent === 'dealership' && agentConfig?.transfer_number) {
+    await sendWhatsAppText(String(agentConfig.transfer_number).replace(/\D/g, ''), `Dealership Lead: ${summaryNote}`);
+  }
+
+  await targetDb
+    .from('leads')
+    .update({
+      metadata: {
+        ...existingMeta,
+        ...(matchedPartner ? { assigned_partner_name: matchedPartner.name, assigned_partner_phone: matchedPartner.phone_number } : {}),
+        ...(matchedTechnician ? { assigned_technician_name: matchedTechnician.name, assigned_technician_phone: matchedTechnician.phone_number } : {}),
+        whatsapp_followup_sent: callerWaSent,
+        whatsapp_already_sent_skipped: alreadySentCatalog
+      }
+    })
+    .eq('id', leadId);
 }
 
 // Sync call logs dynamically to Google Sheets webhook URL if configured
