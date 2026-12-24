@@ -1034,6 +1034,9 @@ app.post(['/api/plivo/incoming', '/api/plivo/incoming/:agentId'], async (req, re
   res.type('text/xml');
   res.send(`<?xml version="1.0" encoding="UTF-8"?>
 <Response>
+  <PreAnswer>
+    <Wait length="2" />
+  </PreAnswer>
   <Record action="${recordCallbackUrl}" method="POST" recordSession="true" redirect="false" fileFormat="mp3" maxLength="1800" />
   <Stream bidirectional="true" keepCallAlive="true" contentType="audio/x-mulaw;rate=8000">${wsProtocol}://${host}/plivo-stream/${agentId}?callUuid=${callUuid}&amp;customerPhone=${encodeURIComponent(fromNumber)}</Stream>
   <Hangup />
