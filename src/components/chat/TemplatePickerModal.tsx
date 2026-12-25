@@ -1,9 +1,9 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { X, Search, FileText, Check, AlertCircle, Loader2, Send, Eye, Plus, Sparkles, ArrowLeft } from 'lucide-react'
-import { supabase } from '@/lib/supabaseClient'
+import { X, Search, FileText, Check, AlertCircle, Loader2, Send, Eye, Plus, Sparkles, ArrowLeft, Upload } from 'lucide-react'
+import { supabase, fetchWithAuth } from '@/lib/supabaseClient'
 import CreateTemplateModal from '@/components/chat/CreateTemplateModal'
 
 interface Template {
@@ -45,6 +45,10 @@ export default function TemplatePickerModal({
   // Variables & Header Media input states
   const [variableValues, setVariableValues] = useState<{ [key: string]: string }>({})
   const [headerMediaUrl, setHeaderMediaUrl] = useState('')
+  const [uploadingMedia, setUploadingMedia] = useState(false)
+  const [uploadError, setUploadError] = useState<string | null>(null)
+  const [uploadedFileName, setUploadedFileName] = useState<string | null>(null)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
   const [sending, setSending] = useState(false)
   const [mounted, setMounted] = useState(false)
 
@@ -106,6 +110,46 @@ export default function TemplatePickerModal({
     })
     setVariableValues(initialVars)
     setHeaderMediaUrl('')
+    setUploadError(null)
+    setUploadedFileName(null)
+    if (fileInputRef.current) fileInputRef.current.value = ''
+  }
+
+  const getHeaderAcceptType = (format?: Template['header_format']) => {
+    if (format === 'IMAGE') return 'image/*'
+    if (format === 'VIDEO') return 'video/*'
+    if (format === 'DOCUMENT') return '.pdf,.doc,.docx,.xls,.xlsx,.txt,application/pdf'
+    return 'image/*,video/*,application/pdf'
+  }
+
+  const handleHeaderFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+
+    setUploadingMedia(true)
+    setUploadError(null)
+    try {
+      const formData = new FormData()
+      formData.append('file', file)
+
+      const res = await fetchWithAuth('/api/upload', {
+        method: 'POST',
+        body: formData
+      })
+      const data = await res.json()
+      if (!res.ok || !data?.url) {
+        throw new Error(data?.error || 'Failed to upload file')
+      }
+
+      setHeaderMediaUrl(data.url)
+      setUploadedFileName(file.name)
+    } catch (err: any) {
+      console.error('Template header upload error:', err)
+      setUploadError(err.message || 'Failed to upload media file')
+    } finally {
+      setUploadingMedia(false)
+      if (fileInputRef.current) fileInputRef.current.value = ''
+    }
   }
 
   // Generate live body text preview
@@ -305,19 +349,77 @@ export default function TemplatePickerModal({
                     </div>
                   </div>
 
-                  {/* Header Media URL if required */}
+                  {/* Header Media URL or File Upload if required */}
                   {selectedTemplate.header_format && selectedTemplate.header_format !== 'TEXT' && (
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-                        <span>Header {selectedTemplate.header_format} URL:</span>
+                    <div className="space-y-2">
+                      <label className="text-xs font-semibold text-slate-300 flex items-center justify-between gap-2">
+                        <span>Header {selectedTemplate.header_format} URL or Upload:</span>
+                        {uploadedFileName && (
+                          <span className="text-[10px] font-medium text-emerald-400 truncate max-w-[180px]" title={uploadedFileName}>
+                            Uploaded: {uploadedFileName}
+                          </span>
+                        )}
                       </label>
-                      <input
-                        type="url"
-                        placeholder={`Enter public ${selectedTemplate.header_format.toLowerCase()} URL...`}
-                        value={headerMediaUrl}
-                        onChange={(e) => setHeaderMediaUrl(e.target.value)}
-                        className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
-                      />
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <div className="relative flex-1">
+                          <input
+                            type="url"
+                            placeholder={`Enter public ${selectedTemplate.header_format.toLowerCase()} URL...`}
+                            value={headerMediaUrl}
+                            onChange={(e) => {
+                              setHeaderMediaUrl(e.target.value)
+                              setUploadedFileName(null)
+                              setUploadError(null)
+                            }}
+                            className="w-full px-3 py-2 pr-8 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                          />
+                          {headerMediaUrl && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setHeaderMediaUrl('')
+                                setUploadedFileName(null)
+                                setUploadError(null)
+                              }}
+                              className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white p-0.5 cursor-pointer"
+                              title="Clear media"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          accept={getHeaderAcceptType(selectedTemplate.header_format)}
+                          onChange={handleHeaderFileUpload}
+                          className="hidden"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => fileInputRef.current?.click()}
+                          disabled={uploadingMedia}
+                          className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 hover:border-emerald-500/50 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 shrink-0 transition-colors disabled:opacity-50 cursor-pointer"
+                        >
+                          {uploadingMedia ? (
+                            <>
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
+                              <span>Uploading...</span>
+                            </>
+                          ) : (
+                            <>
+                              <Upload className="w-3.5 h-3.5 text-emerald-400" />
+                              <span>Upload {selectedTemplate.header_format === 'IMAGE' ? 'Image' : selectedTemplate.header_format === 'VIDEO' ? 'Video' : 'File'}</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                      {uploadError && (
+                        <p className="text-[11px] text-red-400 flex items-center gap-1">
+                          <AlertCircle className="w-3 h-3 shrink-0" />
+                          <span>{uploadError}</span>
+                        </p>
+                      )}
                     </div>
                   )}
 
@@ -367,11 +469,21 @@ export default function TemplatePickerModal({
                         </div>
                       )}
 
-                      {/* Header Media placeholder if format is media */}
+                      {/* Header Media preview if format is media */}
                       {selectedTemplate.header_format && selectedTemplate.header_format !== 'TEXT' && (
-                        <div className="bg-black/20 rounded-lg p-3 text-center text-xs text-emerald-200 border border-emerald-600/30">
-                          {headerMediaUrl ? `[Media: ${headerMediaUrl}]` : `[${selectedTemplate.header_format} Header]` }
-                        </div>
+                        selectedTemplate.header_format === 'IMAGE' && headerMediaUrl ? (
+                          <div className="rounded-lg overflow-hidden border border-emerald-600/30 bg-black/20">
+                            <img
+                              src={headerMediaUrl}
+                              alt="Template header preview"
+                              className="w-full max-h-44 object-cover"
+                            />
+                          </div>
+                        ) : (
+                          <div className="bg-black/20 rounded-lg p-3 text-center text-xs text-emerald-200 border border-emerald-600/30 truncate">
+                            {headerMediaUrl ? `[Media: ${uploadedFileName || headerMediaUrl}]` : `[${selectedTemplate.header_format} Header]` }
+                          </div>
+                        )
                       )}
 
                       {/* Body */}
@@ -409,7 +521,7 @@ export default function TemplatePickerModal({
                   </button>
                   <button
                     onClick={handleSend}
-                    disabled={sending}
+                    disabled={sending || uploadingMedia}
                     className="flex-1 sm:flex-none px-6 py-2.5 text-xs font-bold bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-slate-950 rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 transition-all disabled:opacity-50 cursor-pointer"
                   >
                     {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}

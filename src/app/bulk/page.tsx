@@ -8,7 +8,7 @@ import {
   Upload, Send, Filter, Clock, BarChart2,
   CheckCircle, XCircle, AlertCircle, RefreshCw,
   Download, Pause, MessageSquare, TrendingUp, X, Plus, Eye,
-  Trash2, FileText, BookOpen, Users
+  Trash2, FileText, BookOpen, Users, Pencil, Check
 } from 'lucide-react'
 import Sidebar from '@/components/Sidebar'
 import { supabase, fetchWithAuth } from '@/lib/supabaseClient'
@@ -1508,6 +1508,41 @@ function PhonebooksTab() {
     }
   }
 
+  const [editingPbId, setEditingPbId] = useState<string | null>(null)
+  const [editingPbName, setEditingPbName] = useState('')
+  const [savingPbName, setSavingPbName] = useState(false)
+
+  const handleRenamePb = async (id: string) => {
+    const trimmed = editingPbName.trim()
+    if (!trimmed) return
+    setSavingPbName(true)
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      const headers: HeadersInit = {
+        'Content-Type': 'application/json',
+        ...(session?.access_token ? { 'Authorization': `Bearer ${session.access_token}` } : {})
+      }
+      const res = await fetch('/api/phonebooks', {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ id, name: trimmed })
+      })
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}))
+        alert(errData.error || 'Failed to rename phonebook')
+        return
+      }
+      setPhonebooks(prev => prev.map(p => p.id === id ? { ...p, name: trimmed } : p))
+      setEditingPbId(null)
+      setEditingPbName('')
+    } catch (err) {
+      console.error(err)
+      alert('Failed to rename phonebook')
+    } finally {
+      setSavingPbName(false)
+    }
+  }
+
   const handleSelectPb = async (id: string) => {
     setSelectedPbId(id)
     setLoading(true)
@@ -1725,26 +1760,83 @@ function PhonebooksTab() {
                 }`}
               >
                 <div className="min-w-0 flex-1 pr-2">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <p className="text-xs font-bold text-gray-900 dark:text-white truncate">{pb.name}</p>
-                    {isAuto && (
-                      <span className="text-[8px] font-extrabold px-1.5 py-0.2 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-200/50">
-                        ⚡ LIVE
-                      </span>
-                    )}
-                  </div>
-                  <span className="text-[9px] font-bold text-gray-400 uppercase tracking-wider">{pb.contact_count} contacts</span>
+                  {editingPbId === pb.id ? (
+                    <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="text"
+                        autoFocus
+                        value={editingPbName}
+                        onChange={(e) => setEditingPbName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') handleRenamePb(pb.id)
+                          if (e.key === 'Escape') {
+                            setEditingPbId(null)
+                            setEditingPbName('')
+                          }
+                        }}
+                        className="flex-1 min-w-0 px-2 py-1 text-xs rounded-lg bg-white dark:bg-gray-900 text-gray-900 dark:text-white border border-emerald-500 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={savingPbName || !editingPbName.trim()}
+                        onClick={() => handleRenamePb(pb.id)}
+                        className="p-1 text-emerald-600 hover:text-emerald-700 disabled:opacity-40 cursor-pointer shrink-0"
+                        title="Save name"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingPbId(null)
+                          setEditingPbName('')
+                        }}
+                        className="p-1 text-gray-400 hover:text-gray-600 cursor-pointer shrink-0"
+                        title="Cancel"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <p className="text-xs font-bold text-gray-900 dark:text-white truncate">{pb.name}</p>
+                        {isAuto && (
+                          <span className="text-[8px] font-extrabold px-1.5 py-0.2 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-200/50">
+                            ⚡ LIVE
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[9px] font-bold text-gray-400 uppercase tracking-wider">{pb.contact_count} contacts</span>
+                    </>
+                  )}
                 </div>
-                {!isAuto && (
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      handleDeletePb(pb.id)
-                    }}
-                    className="p-1 text-gray-400 hover:text-red-500 rounded-lg transition-colors cursor-pointer shrink-0"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                {!isAuto && editingPbId !== pb.id && (
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setEditingPbId(pb.id)
+                        setEditingPbName(pb.name)
+                      }}
+                      className="p-1 text-gray-400 hover:text-emerald-500 rounded-lg transition-colors cursor-pointer"
+                      title="Rename phonebook"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        handleDeletePb(pb.id)
+                      }}
+                      className="p-1 text-gray-400 hover:text-red-500 rounded-lg transition-colors cursor-pointer"
+                      title="Delete phonebook"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 )}
               </div>
             )
