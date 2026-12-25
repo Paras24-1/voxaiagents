@@ -709,6 +709,7 @@ export default function ConversationList({ selectedId, onSelect, onDelete }: Pro
                   isMultiSelect={isMultiSelect}
                   isChecked={selectedConvIds.has(conv.id)}
                   onToggleCheck={() => toggleSelectConv(conv.id)}
+                  keepUnreadBadge={isEmployeeOnlyReadOrg(org?.id) && isAdmin}
                 />
               ))}
             {loadingMore && (
@@ -920,6 +921,7 @@ const ConversationItem = React.memo(function ConversationItem({
   isMultiSelect,
   isChecked,
   onToggleCheck,
+  keepUnreadBadge,
 }: {
   conversation: Conversation
   isSelected: boolean
@@ -934,6 +936,7 @@ const ConversationItem = React.memo(function ConversationItem({
   isMultiSelect?: boolean
   isChecked?: boolean
   onToggleCheck?: () => void
+  keepUnreadBadge?: boolean
 }) {
   const initials = (conv.name || conv.phone_number || 'U')
     .split(' ').map((n) => n[0]).join('').toUpperCase().slice(0, 2)
@@ -1103,7 +1106,7 @@ const ConversationItem = React.memo(function ConversationItem({
             </button>
           </div>
 
-          {((conv.unread_count || 0) > 0 || (conv as any).unread) && !isSelected && (
+          {((conv.unread_count || 0) > 0 || (conv as any).unread) && (!isSelected || keepUnreadBadge) && (
             <div className="flex items-center justify-center min-w-[18px] h-4.5 px-1 rounded-full bg-emerald-500 text-white text-[10px] font-black shadow-xs">
               {conv.unread_count && conv.unread_count > 0 ? conv.unread_count : '1'}
             </div>
