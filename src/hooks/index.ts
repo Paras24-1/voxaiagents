@@ -29,6 +29,8 @@ export function useConversations(filters: {
   const [orgId, setOrgId] = useState<string | null>(null)
   const tokenRef = useRef<string | null>(null)
   const selectedIdRef = useRef<string | null>(filters.selectedId || null)
+  const conversationsRef = useRef<Conversation[]>([])
+  conversationsRef.current = conversations
   const requestIdRef = useRef(0)
   const abortControllerRef = useRef<AbortController | null>(null)
 
@@ -72,37 +74,38 @@ export function useConversations(filters: {
 
     let canMark = true
     if (isEmployeeOnlyOrg) {
-      setConversations(prev => {
-        const target = prev.find(c => c.id === conversationId)
-        if (target && !canMarkConversationRead({
-          orgId: effectiveOrgId,
-          role: filters.userRole,
-          userId: filters.userId,
-          assignedTo: target.assigned_to,
-        })) {
-          canMark = false
-        }
-        return prev
-      })
+      const target = conversationsRef.current.find(c => c.id === conversationId)
+      if (target && !canMarkConversationRead({
+        orgId: effectiveOrgId,
+        role: filters.userRole,
+        userId: filters.userId,
+        assignedTo: target.assigned_to,
+      })) {
+        canMark = false
+      }
     }
     if (!canMark) return
 
     readIdsRef.current.add(conversationId)
 
-    // Optimistic update (both ID and phone variants)
+    // Optimistic update (both ID and phone variants) — skip new array allocation if already 0
     setConversations(prev => {
       const target = prev.find(c => c.id === conversationId)
       const targetPhone = target?.phone_number ? target.phone_number.replace(/\D/g, '').slice(-10) : ''
       if (targetPhone) readPhonesRef.current.add(targetPhone)
       persistReadState()
 
-      return prev.map(c => {
-        if (c.id === conversationId) return { ...c, unread_count: 0 }
-        if (targetPhone && c.phone_number && c.phone_number.replace(/\D/g, '').slice(-10) === targetPhone) {
+      let changed = false
+      const next = prev.map(c => {
+        const matchesId = c.id === conversationId
+        const matchesPhone = Boolean(targetPhone && c.phone_number && c.phone_number.replace(/\D/g, '').slice(-10) === targetPhone)
+        if ((matchesId || matchesPhone) && c.unread_count !== 0) {
+          changed = true
           return { ...c, unread_count: 0 }
         }
         return c
       })
+      return changed ? next : prev
     })
 
     // DB update — use the messages API which also clears unread in DB

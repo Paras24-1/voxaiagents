@@ -264,22 +264,30 @@ export default function ConversationList({ selectedId, onSelect, onDelete }: Pro
     }
   }, [totalUnreadConvs])
 
+  const conversationsRef = useRef(conversations)
+  conversationsRef.current = conversations
+  const lastMarkedIdRef = useRef<string | null>(null)
+
   useEffect(() => {
-    if (selectedId) {
-      const selectedConv = conversations.find(c => c.id === selectedId)
-      const allowMark = selectedConv
-        ? canMarkConversationRead({
-            orgId: org?.id,
-            role: profile?.role,
-            userId: profile?.id,
-            assignedTo: selectedConv.assigned_to,
-          })
-        : !(isEmployeeOnlyReadOrg(org?.id) && isAdmin)
-      if (allowMark) {
-        markAsRead(selectedId)
-      }
+    if (!selectedId) {
+      lastMarkedIdRef.current = null
+      return
     }
-  }, [selectedId, markAsRead, conversations, org?.id, profile?.role, profile?.id, isAdmin])
+    if (lastMarkedIdRef.current === selectedId) return
+    const selectedConv = conversationsRef.current.find(c => c.id === selectedId)
+    const allowMark = selectedConv
+      ? canMarkConversationRead({
+          orgId: org?.id,
+          role: profile?.role,
+          userId: profile?.id,
+          assignedTo: selectedConv.assigned_to,
+        })
+      : !(isEmployeeOnlyReadOrg(org?.id) && isAdmin)
+    if (allowMark) {
+      lastMarkedIdRef.current = selectedId
+      markAsRead(selectedId)
+    }
+  }, [selectedId, markAsRead, org?.id, profile?.role, profile?.id, isAdmin])
 
   useEffect(() => {
     if (profile?.role === 'admin' || profile?.role === 'owner') {
