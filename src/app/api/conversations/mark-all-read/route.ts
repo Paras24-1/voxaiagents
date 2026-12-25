@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin, getUserProfile } from '@/lib/supabase'
+import { isEmployeeOnlyReadOrg } from '@/lib/constants'
 
 export const dynamic = 'force-dynamic'
 
@@ -9,6 +10,12 @@ export async function POST(req: NextRequest) {
     if (!profile) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
     const isStaffEmployee = profile.role !== 'owner' && profile.role !== 'admin'
+    if (isEmployeeOnlyReadOrg(profile.orgId) && !isStaffEmployee) {
+      return NextResponse.json(
+        { error: 'For this organization, only assigned employees can mark conversations as seen.' },
+        { status: 403 }
+      )
+    }
     let query = supabaseAdmin
       .from('conversations')
       .update({ unread_count: 0 })

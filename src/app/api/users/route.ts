@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { supabaseAdmin, getOrgId } from '@/lib/supabase'
+import { supabaseAdmin, getOrgId, clearProfileCache } from '@/lib/supabase'
+import { isSnehaBinduOrg, parseUserShowAll, setUserAvatarShowAll, stripShowAllFromAvatar } from '@/lib/constants'
 
 export async function GET(req: NextRequest) {
   try {
@@ -14,10 +15,14 @@ export async function GET(req: NextRequest) {
 
     if (error) throw error
 
-    const formattedData = (data || []).map(u => ({
-      ...u,
-      phone_number: u.phone_number || (u.avatar && u.avatar.startsWith('phone:') ? u.avatar.replace('phone:', '') : '')
-    }))
+    const formattedData = (data || []).map(u => {
+      const cleanAvatar = stripShowAllFromAvatar(u.avatar)
+      return {
+        ...u,
+        phone_number: u.phone_number || (cleanAvatar.startsWith('phone:') ? cleanAvatar.replace('phone:', '') : ''),
+        show_all_leads: parseUserShowAll(orgId, u.avatar)
+      }
+    })
 
     return NextResponse.json(formattedData)
   } catch (err) {
@@ -131,12 +136,12 @@ export async function PATCH(req: NextRequest) {
     const orgId = await getOrgId(req)
     if (!orgId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-    const { userId, is_active, phone_number } = await req.json()
+    const { userId, is_active, phone_number, show_all_leads } = await req.json()
 
     // Make sure user belongs to this org
     const { data: user } = await supabaseAdmin
       .from('users')
-      .select('org_id')
+      .select('org_id, avatar')
       .eq('id', userId)
       .single()
 
@@ -146,9 +151,19 @@ export async function PATCH(req: NextRequest) {
 
     const updatePayload: any = {}
     if (typeof is_active === 'boolean') updatePayload.is_active = is_active
+    let nextAvatar = user?.avatar || null
     if (phone_number !== undefined) {
       updatePayload.phone_number = phone_number || null
-      updatePayload.avatar = phone_number ? `phone:${phone_number}` : null
+      const basePhoneAvatar = phone_number ? `phone:${phone_number}` : ''
+      const keepShowAll = parseUserShowAll(orgId, nextAvatar)
+      nextAvatar = isSnehaBinduOrg(orgId)
+        ? setUserAvatarShowAll(basePhoneAvatar || null, keepShowAll)
+        : (basePhoneAvatar || null)
+      updatePayload.avatar = nextAvatar
+    }
+    if (isSnehaBinduOrg(orgId) && typeof show_all_leads === 'boolean') {
+      nextAvatar = setUserAvatarShowAll(nextAvatar, show_all_leads)
+      updatePayload.avatar = nextAvatar
     }
 
     const { error } = await supabaseAdmin
@@ -162,6 +177,10 @@ export async function PATCH(req: NextRequest) {
       await supabaseAdmin.from('users').update(updatePayload).eq('id', userId)
     } else if (error) {
       throw error
+    }
+
+    if (isSnehaBinduOrg(orgId) && typeof show_all_leads === 'boolean') {
+      clearProfileCache()
     }
 
     return NextResponse.json({ success: true })

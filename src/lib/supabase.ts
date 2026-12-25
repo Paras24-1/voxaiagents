@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { createServerClient } from '@supabase/ssr'
+import { parseUserShowAll } from '@/lib/constants'
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
@@ -24,6 +25,11 @@ export interface UserProfile {
   orgId: string
   role: string
   email: string
+  showAllLeads?: boolean
+}
+
+export function clearProfileCache() {
+  profileCache.clear()
 }
 
 interface CachedProfile {
@@ -125,7 +131,7 @@ export async function getUserProfile(req: Request): Promise<UserProfile | null> 
 
     const { data: profile } = await supabaseAdmin
       .from('users')
-      .select('id, org_id, role, email')
+      .select('id, org_id, role, email, avatar')
       .eq('id', userId)
       .maybeSingle()
 
@@ -141,7 +147,8 @@ export async function getUserProfile(req: Request): Promise<UserProfile | null> 
       userId: profile.id,
       orgId: profile.org_id,
       role: profile.role || 'employee',
-      email: profile.email || ''
+      email: profile.email || '',
+      showAllLeads: parseUserShowAll(profile.org_id, profile.avatar)
     }
 
     profileCache.set(cacheKey, {

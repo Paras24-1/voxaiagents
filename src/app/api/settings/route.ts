@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin, getOrgId } from '@/lib/supabase'
+import { isSnehaBinduOrg, parseAssignmentMode, setAssignmentModeInPrompt } from '@/lib/constants'
 
 export async function GET(req: NextRequest) {
   try {
@@ -21,6 +22,10 @@ export async function GET(req: NextRequest) {
         const raw = result.ai_system_prompt.split('__N8N_CALENDAR_WEBHOOK__=')[1].split('__END_WEBHOOK__')[0]
         result.n8n_calendar_webhook_url = raw
       } catch (e) {}
+    }
+
+    if (isSnehaBinduOrg(orgId)) {
+      result.assignment_mode = parseAssignmentMode(result.ai_system_prompt)
     }
 
     return NextResponse.json(result)
@@ -80,6 +85,12 @@ export async function PATCH(req: NextRequest) {
         prompt = prompt ? `${prompt}\n__N8N_CALENDAR_WEBHOOK__=${calWebhook}__END_WEBHOOK__` : `__N8N_CALENDAR_WEBHOOK__=${calWebhook}__END_WEBHOOK__`
       }
       filtered.ai_system_prompt = prompt
+    }
+
+    // Handle Sneha Bindu assignment_mode safely inside ai_system_prompt tag
+    if (isSnehaBinduOrg(orgId) && (body.assignment_mode === 'round_robin' || body.assignment_mode === 'manual')) {
+      const basePrompt = filtered.ai_system_prompt !== undefined ? (filtered.ai_system_prompt || '') : (existing?.ai_system_prompt || '')
+      filtered.ai_system_prompt = setAssignmentModeInPrompt(basePrompt, body.assignment_mode)
     }
 
     let query

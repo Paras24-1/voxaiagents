@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin, getUserProfile } from '@/lib/supabase'
 import { isOsmoOrg, syncOsmoPhonebooks, invalidateUnifiedCache } from '@/lib/osmoPhonebooks'
+import { canMarkConversationRead } from '@/lib/constants'
 
 export const dynamic = 'force-dynamic'
 
@@ -156,6 +157,13 @@ export async function PATCH(
       return NextResponse.json({ error: 'Forbidden: Only admins can reassign conversations to other team members' }, { status: 403 })
     }
 
+    const allowMarkRead = canMarkConversationRead({
+      orgId: profile.orgId,
+      role: profile.role,
+      userId: profile.userId,
+      assignedTo: conv.assigned_to,
+    })
+
     // Only allow updating safe direct DB columns on conversations table
     const directDbColumns = isStaffEmployee 
       ? ['stage', 'notes', 'is_blocked', 'unread_count', 'name'] 
@@ -164,6 +172,9 @@ export async function PATCH(
     const filteredBody: Record<string, any> = {}
     for (const key of directDbColumns) {
       if (key in body) {
+        if (key === 'unread_count' && body[key] === 0 && !allowMarkRead) {
+          continue
+        }
         filteredBody[key] = body[key]
       }
     }
@@ -402,7 +413,7 @@ export async function PATCH(
       }
     }
 
-    if (body.unread_count === 0 && conv.phone_number) {
+    if (body.unread_count === 0 && allowMarkRead && conv.phone_number) {
       const cleanP = conv.phone_number.replace(/\D/g, '').slice(-10)
       if (cleanP.length >= 10) {
         await supabaseAdmin

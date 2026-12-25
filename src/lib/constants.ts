@@ -36,3 +36,71 @@ export const INDIAN_STATES = [
   "Uttarakhand",
   "West Bengal"
 ];
+
+export const BRIDAL_TASSEL_ORG_ID = '4645560a-6215-4d92-bbad-a966dbae8ed6'
+
+// Orgs where only the assigned employee opening a lead/chat marks it as seen
+export const EMPLOYEE_ONLY_READ_ORG_IDS = new Set<string>([
+  BRIDAL_TASSEL_ORG_ID,
+])
+
+export function isEmployeeOnlyReadOrg(orgId?: string | null): boolean {
+  return Boolean(orgId && EMPLOYEE_ONLY_READ_ORG_IDS.has(orgId))
+}
+
+export function canMarkConversationRead(params: {
+  orgId?: string | null
+  role?: string | null
+  userId?: string | null
+  assignedTo?: string | null
+}): boolean {
+  if (!isEmployeeOnlyReadOrg(params.orgId)) return true
+  const isStaffEmployee = params.role !== 'owner' && params.role !== 'admin'
+  return Boolean(isStaffEmployee && params.userId && params.assignedTo === params.userId)
+}
+
+export const SNEHA_BINDU_ORG_ID = '871fe30e-7f83-4809-97d5-e4177fbbce0b'
+
+export function isSnehaBinduOrg(orgId?: string | null): boolean {
+  return orgId === SNEHA_BINDU_ORG_ID
+}
+
+const ASSIGN_MODE_START = '__SNEHA_ASSIGN_MODE__='
+const ASSIGN_MODE_END = '__END_ASSIGN_MODE__'
+const ASSIGN_MODE_REGEX = /__SNEHA_ASSIGN_MODE__=[\s\S]*?__END_ASSIGN_MODE__/g
+
+export type AssignmentMode = 'round_robin' | 'manual'
+
+export function parseAssignmentMode(prompt?: string | null): AssignmentMode {
+  if (!prompt || !prompt.includes(ASSIGN_MODE_START)) return 'round_robin'
+  try {
+    const raw = prompt.split(ASSIGN_MODE_START)[1]?.split(ASSIGN_MODE_END)[0]?.trim()
+    return raw === 'manual' ? 'manual' : 'round_robin'
+  } catch {
+    return 'round_robin'
+  }
+}
+
+export function setAssignmentModeInPrompt(prompt: string | null | undefined, mode: AssignmentMode): string {
+  const cleaned = (prompt || '').replace(ASSIGN_MODE_REGEX, '').trim()
+  const tag = `${ASSIGN_MODE_START}${mode}${ASSIGN_MODE_END}`
+  return cleaned ? `${cleaned}\n${tag}` : tag
+}
+
+const SHOW_ALL_TOKEN = '|show_all:1'
+
+export function parseUserShowAll(orgId?: string | null, avatar?: string | null): boolean {
+  if (!isSnehaBinduOrg(orgId)) return false
+  return Boolean(avatar && avatar.includes(SHOW_ALL_TOKEN))
+}
+
+export function stripShowAllFromAvatar(avatar?: string | null): string {
+  if (!avatar) return ''
+  return avatar.replace(/\|show_all:1/g, '').trim()
+}
+
+export function setUserAvatarShowAll(avatar: string | null | undefined, showAll: boolean): string | null {
+  const base = stripShowAllFromAvatar(avatar)
+  if (!showAll) return base || null
+  return `${base}${SHOW_ALL_TOKEN}`
+}

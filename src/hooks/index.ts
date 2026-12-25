@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { supabase, fetchWithAuth } from '@/lib/supabaseClient'
 import { Conversation, Message } from '@/types'
+import { canMarkConversationRead, isEmployeeOnlyReadOrg } from '@/lib/constants'
 
 // ----------------------------------------------------------------
 // useConversations — fetches + subscribes to all conversations
@@ -17,6 +18,8 @@ export function useConversations(filters: {
   isAdmin?: boolean
   userRole?: string
   selectedId?: string | null
+  orgId?: string
+  showAllLeads?: boolean
 } = {}) {
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [loading, setLoading] = useState(true)
@@ -58,6 +61,32 @@ export function useConversations(filters: {
 
   const markAsRead = useCallback(async (conversationId: string) => {
     if (!conversationId) return
+
+    const effectiveOrgId = filters.orgId || orgId
+    const isEmployeeOnlyOrg = isEmployeeOnlyReadOrg(effectiveOrgId)
+
+    // In employee-only read orgs (Bridal Tassel), admins/owners and unassigned users cannot mark chats seen
+    if (isEmployeeOnlyOrg && (filters.userRole === 'owner' || filters.userRole === 'admin')) {
+      return
+    }
+
+    let canMark = true
+    if (isEmployeeOnlyOrg) {
+      setConversations(prev => {
+        const target = prev.find(c => c.id === conversationId)
+        if (target && !canMarkConversationRead({
+          orgId: effectiveOrgId,
+          role: filters.userRole,
+          userId: filters.userId,
+          assignedTo: target.assigned_to,
+        })) {
+          canMark = false
+        }
+        return prev
+      })
+    }
+    if (!canMark) return
+
     readIdsRef.current.add(conversationId)
 
     // Optimistic update (both ID and phone variants)
@@ -86,9 +115,14 @@ export function useConversations(filters: {
     } catch (err) {
       console.error('Failed to mark conversation as read:', err)
     }
-  }, [persistReadState])
+  }, [persistReadState, filters.orgId, orgId, filters.userRole, filters.userId])
 
   const markAllAsRead = useCallback(async () => {
+    const effectiveOrgId = filters.orgId || orgId
+    if (isEmployeeOnlyReadOrg(effectiveOrgId) && (filters.userRole === 'owner' || filters.userRole === 'admin')) {
+      return
+    }
+
     // Optimistically clear all unread
     setConversations(prev => {
       prev.forEach(c => {
@@ -110,16 +144,17 @@ export function useConversations(filters: {
     } catch (err) {
       console.error('Failed to mark all conversations as read:', err)
     }
-  }, [persistReadState])
+  }, [persistReadState, filters.orgId, orgId, filters.userRole])
 
   useEffect(() => {
     selectedIdRef.current = filters.selectedId || null
-    if (filters.selectedId) {
+    const effectiveOrgId = filters.orgId || orgId
+    if (filters.selectedId && !(isEmployeeOnlyReadOrg(effectiveOrgId) && (filters.userRole === 'owner' || filters.userRole === 'admin'))) {
       readIdsRef.current.add(filters.selectedId)
       persistReadState()
       markAsRead(filters.selectedId)
     }
-  }, [filters.selectedId, markAsRead, persistReadState])
+  }, [filters.selectedId, filters.orgId, orgId, filters.userRole, markAsRead, persistReadState])
 
   const fetchConversations = useCallback(async (showLoading = true) => {
     abortControllerRef.current?.abort()
@@ -138,7 +173,7 @@ export function useConversations(filters: {
     if (filters.unread)   params.set('unread',   'true')
     if (filters.category) params.set('category', filters.category)
 
-    if (filters.userRole === 'employee' && filters.userId) {
+    if (filters.userRole === 'employee' && filters.userId && !filters.showAllLeads) {
       params.set('assigned_to', filters.userId)
     } else if (
       (filters.userRole === 'admin' || filters.userRole === 'owner') &&
@@ -178,6 +213,14 @@ export function useConversations(filters: {
           setHasMore(true)
         }
         const normalized = data.map(c => {
+          const allowMark = canMarkConversationRead({
+            orgId: filters.orgId || c.org_id || orgId,
+            role: filters.userRole,
+            userId: filters.userId,
+            assignedTo: c.assigned_to,
+          })
+          if (!allowMark) return c
+
           const cleanP = (c.phone_number || '').replace(/\D/g, '').slice(-10)
           const isRead = 
             readIdsRef.current.has(c.id) || 
@@ -212,7 +255,7 @@ export function useConversations(filters: {
         setLoading(false)
       }
     }
-  }, [filters.search, filters.stage, filters.unread, filters.assignFilter, filters.category, filters.userId, filters.userRole])
+  }, [filters.search, filters.stage, filters.unread, filters.assignFilter, filters.category, filters.userId, filters.userRole, filters.showAllLeads])
 
   const loadMore = useCallback(async () => {
     if (loadingMore || !hasMore || loading) return
@@ -226,7 +269,7 @@ export function useConversations(filters: {
     if (filters.unread)   params.set('unread',   'true')
     if (filters.category) params.set('category', filters.category)
 
-    if (filters.userRole === 'employee' && filters.userId) {
+    if (filters.userRole === 'employee' && filters.userId && !filters.showAllLeads) {
       params.set('assigned_to', filters.userId)
     } else if (
       (filters.userRole === 'admin' || filters.userRole === 'owner') &&
@@ -357,15 +400,22 @@ export function useConversations(filters: {
             })
           } else if (payload.eventType === 'UPDATE') {
             const updatedConv = payload.new as Conversation
-            if (isStaffEmployee && filters.userId && updatedConv.assigned_to !== filters.userId) {
+            if (isStaffEmployee && !filters.showAllLeads && filters.userId && updatedConv.assigned_to !== filters.userId) {
               setConversations(prev => prev.filter(c => c.id !== updatedConv.id))
               return
             }
+            const allowMark = canMarkConversationRead({
+              orgId: filters.orgId || updatedConv.org_id || orgId,
+              role: filters.userRole,
+              userId: filters.userId,
+              assignedTo: updatedConv.assigned_to,
+            })
             const cleanP = (updatedConv.phone_number || '').replace(/\D/g, '').slice(-10)
-            const isRead = 
+            const isRead = allowMark && (
               updatedConv.id === selectedIdRef.current || 
               readIdsRef.current.has(updatedConv.id) ||
               (cleanP && readPhonesRef.current.has(cleanP))
+            )
 
             if (isRead) {
               const previousUnread = updatedConv.unread_count

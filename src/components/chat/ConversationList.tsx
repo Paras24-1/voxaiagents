@@ -13,6 +13,7 @@ import { useLeadStages } from '@/hooks/useLeadStages'
 import CreateLeadModal from '@/components/leads/CreateLeadModal'
 import AddToPhonebookModal from '@/components/bulk/AddToPhonebookModal'
 import { formatLeadSerialNumber } from '@/lib/leadUtils'
+import { canMarkConversationRead, isEmployeeOnlyReadOrg, parseUserShowAll } from '@/lib/constants'
 
 const STAGES: Stage[] = ['new', 'interested', 'booking', 'confirmed', 'cancelled', 'completed', 'followup', 'not_interested', 'call_done', 'low_budget', 'hot_customer', 'not_connected', 'joined', 'not_joined', 'contact_save', 'contact_not_save', 'unknown']
 
@@ -216,6 +217,8 @@ export default function ConversationList({ selectedId, onSelect, onDelete }: Pro
     unread,
     assignFilter: assignedFilter,
     category: isOsmo ? osmoTab : undefined,
+    orgId: org?.id,
+    showAllLeads: parseUserShowAll(org?.id, (profile as any)?.avatar),
     userId: profile?.id,
     isAdmin: !!isAdmin,
     userRole: profile?.role,
@@ -263,9 +266,20 @@ export default function ConversationList({ selectedId, onSelect, onDelete }: Pro
 
   useEffect(() => {
     if (selectedId) {
-      markAsRead(selectedId)
+      const selectedConv = conversations.find(c => c.id === selectedId)
+      const allowMark = selectedConv
+        ? canMarkConversationRead({
+            orgId: org?.id,
+            role: profile?.role,
+            userId: profile?.id,
+            assignedTo: selectedConv.assigned_to,
+          })
+        : !(isEmployeeOnlyReadOrg(org?.id) && isAdmin)
+      if (allowMark) {
+        markAsRead(selectedId)
+      }
     }
-  }, [selectedId, markAsRead])
+  }, [selectedId, markAsRead, conversations, org?.id, profile?.role, profile?.id, isAdmin])
 
   useEffect(() => {
     if (profile?.role === 'admin' || profile?.role === 'owner') {
@@ -663,9 +677,19 @@ export default function ConversationList({ selectedId, onSelect, onDelete }: Pro
                     if (isMultiSelect) {
                       toggleSelectConv(conv.id)
                     } else {
-                      conv.unread_count = 0
-                      markAsRead(conv.id)
-                      onSelect({ ...conv, unread_count: 0 })
+                      const allowMark = canMarkConversationRead({
+                        orgId: org?.id,
+                        role: profile?.role,
+                        userId: profile?.id,
+                        assignedTo: conv.assigned_to,
+                      })
+                      if (allowMark) {
+                        conv.unread_count = 0
+                        markAsRead(conv.id)
+                        onSelect({ ...conv, unread_count: 0 })
+                      } else {
+                        onSelect(conv)
+                      }
                     }
                   }}
                   onDelete={(e) => handleDelete(e, conv.id)}

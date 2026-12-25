@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { supabase } from '@/lib/supabaseClient'
 import { 
   Users, 
@@ -13,7 +13,10 @@ import {
   AlertTriangle, 
   Award,
   Search,
-  RefreshCw
+  RefreshCw,
+  ChevronLeft,
+  ChevronRight,
+  User
 } from 'lucide-react'
 import Link from 'next/link'
 import Sidebar from '@/components/Sidebar'
@@ -43,7 +46,26 @@ interface EmployeeStats {
 
 interface TimelineItem {
   date: string
+  dateKey?: string
   count: number
+}
+
+function getTodayDateKey() {
+  return new Date().toISOString().split('T')[0]
+}
+
+function shiftDateKey(dateKey: string, deltaDays: number) {
+  const [y, m, d] = dateKey.split('-').map(Number)
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays))
+  return dt.toISOString().split('T')[0]
+}
+
+function formatDisplayDate(dateKey: string) {
+  if (!dateKey) return ''
+  const [y, m, d] = dateKey.split('-').map(Number)
+  if (!y || !m || !d) return dateKey
+  const dt = new Date(Date.UTC(y, m - 1, d))
+  return dt.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
 }
 
 interface Stats {
@@ -115,21 +137,19 @@ function AnalyticsContent() {
   const { org } = useOrg()
 
   // Daily Leads Inspector states
-  const [inspectorDate, setInspectorDate] = useState(new Date().toISOString().split('T')[0])
+  const todayKey = getTodayDateKey()
+  const [inspectorDate, setInspectorDate] = useState(todayKey)
   const [inspectorLeads, setInspectorLeads] = useState<any[]>([])
   const [inspectorLoading, setInspectorLoading] = useState(false)
   const [inspectorSearch, setInspectorSearch] = useState('')
+  const [inspectorStage, setInspectorStage] = useState('all')
+  const inspectorDateRef = useRef(inspectorDate)
+  inspectorDateRef.current = inspectorDate
 
-
-  const fetchInspectorLeads = async () => {
-    if (!org?.id || !inspectorDate) return
+  const fetchInspectorLeads = async (targetDate = inspectorDate) => {
+    if (!org?.id || !targetDate) return
     setInspectorLoading(true)
     try {
-      const startOfDay = new Date(inspectorDate)
-      startOfDay.setHours(0, 0, 0, 0)
-      const endOfDay = new Date(inspectorDate)
-      endOfDay.setHours(23, 59, 59, 999)
-
       const { data: { session } } = await supabase.auth.getSession()
       const token = session?.access_token || ''
       const headers: Record<string, string> = {
@@ -137,7 +157,7 @@ function AnalyticsContent() {
       }
 
       const res = await fetch(
-        `/api/analytics/inspector?date=${inspectorDate}&start=${encodeURIComponent(startOfDay.toISOString())}&end=${encodeURIComponent(endOfDay.toISOString())}`,
+        `/api/analytics/inspector?date=${encodeURIComponent(targetDate)}`,
         { headers, cache: 'no-store' }
       )
       if (!res.ok) throw new Error('Failed to fetch inspector leads')
@@ -152,14 +172,25 @@ function AnalyticsContent() {
   }
 
   useEffect(() => {
-    fetchInspectorLeads()
+    setInspectorStage('all')
+    fetchInspectorLeads(inspectorDate)
   }, [inspectorDate, org?.id])
 
+  const inspectorStageCounts = inspectorLeads.reduce((acc: Record<string, number>, lead) => {
+    const stageKey = lead.stage || 'new'
+    acc[stageKey] = (acc[stageKey] || 0) + 1
+    return acc
+  }, {})
+
   const filteredInspectorLeads = inspectorLeads.filter(lead => {
-    const searchStr = inspectorSearch.toLowerCase()
+    if (inspectorStage !== 'all' && (lead.stage || 'new') !== inspectorStage) return false
+    const searchStr = inspectorSearch.trim().toLowerCase()
+    if (!searchStr) return true
     const nameStr = (lead.name || '').toLowerCase()
     const phoneStr = (lead.phone_number || '').toLowerCase()
-    return nameStr.includes(searchStr) || phoneStr.includes(searchStr)
+    const stageStr = (lead.stage || 'new').toLowerCase()
+    const assignedStr = (lead.assigned_name || '').toLowerCase()
+    return nameStr.includes(searchStr) || phoneStr.includes(searchStr) || stageStr.includes(searchStr) || assignedStr.includes(searchStr)
   })
 
   const fetchStats = async (silent = false) => {
@@ -187,7 +218,7 @@ function AnalyticsContent() {
     const handleRefresh = () => {
       if (typeof document !== 'undefined' && document.hidden) return
       fetchStats(true)
-      fetchInspectorLeads()
+      fetchInspectorLeads(inspectorDateRef.current)
     }
     const interval = setInterval(handleRefresh, 60000)
     window.addEventListener('focus', handleRefresh)
@@ -197,7 +228,7 @@ function AnalyticsContent() {
       window.removeEventListener('focus', handleRefresh)
       document.removeEventListener('visibilitychange', handleRefresh)
     }
-  }, [])
+  }, [org?.id])
 
   if (loading) return (
     <div className="h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-950">
@@ -312,41 +343,62 @@ function AnalyticsContent() {
           />
         </div>
 
-        {/* Daily Lead Trend Chart */}
+        {/* Daily Lead Trend Chart + Interactive Day-wise Leads Breakdown */}
         <div className="bg-white dark:bg-gray-900/60 backdrop-blur-md rounded-2xl border border-gray-200 dark:border-gray-800/80 p-6 shadow-sm">
-          <div className="mb-6 flex items-center justify-between">
+          <div className="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
               <h3 className="text-base font-bold text-gray-900 dark:text-white flex items-center gap-1.5">
                 <Calendar className="w-4 h-4 text-emerald-500" />
                 Daily Lead Generation Trend
               </h3>
-              <p className="text-xs text-gray-500 dark:text-gray-400">Track incoming lead volumes day-by-day over the last 30 days</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400">Click any day bar to see the specific leads that came in that day</p>
             </div>
-            <div className="px-3 py-1 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold rounded-full uppercase tracking-wider">
+            <div className="px-3 py-1 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold rounded-full uppercase tracking-wider w-fit">
               Last 30 Days
             </div>
           </div>
 
-          {/* Custom Responsive SVG Chart */}
-          <div className="h-44 flex items-end justify-between gap-1 sm:gap-2 pt-4 border-b border-gray-150 dark:border-gray-800">
+          {/* Interactive Bar Chart */}
+          <div className="h-48 flex items-end justify-between gap-1 sm:gap-1.5 pt-6 border-b border-gray-200 dark:border-gray-800">
             {stats.timeline?.map((day, idx) => {
               const maxVal = Math.max(...(stats.timeline?.map(d => d.count) || []), 5)
               const heightPercent = (day.count / maxVal) * 100
+              const isSelected = Boolean(day.dateKey && day.dateKey === inspectorDate)
               return (
-                <div key={idx} className="flex-1 h-full flex flex-col justify-end items-center group relative">
-                  {/* Hover tooltip bubble */}
-                  <div className="absolute bottom-full mb-2 hidden group-hover:flex flex-col items-center z-10 pointer-events-none">
-                    <div className="bg-gray-950 dark:bg-white text-white dark:text-gray-900 text-[9px] font-bold px-2 py-1 rounded-lg shadow-md whitespace-nowrap">
-                      {day.count} leads ({day.date})
+                <button
+                  type="button"
+                  key={day.dateKey || idx}
+                  onClick={() => day.dateKey && setInspectorDate(day.dateKey)}
+                  title={`${day.count} ${day.count === 1 ? 'lead' : 'leads'} on ${day.date} — click to inspect`}
+                  aria-label={`View ${day.count} leads for ${day.date}`}
+                  aria-pressed={isSelected}
+                  className="flex-1 h-full flex flex-col justify-end items-center group relative focus:outline-none cursor-pointer"
+                >
+                  {/* Selected count pill or hover tooltip */}
+                  <div className={`absolute bottom-full mb-1.5 flex flex-col items-center z-10 pointer-events-none transition-opacity ${isSelected ? 'flex opacity-100' : 'hidden group-hover:flex'}`}>
+                    <div className={`text-[9px] font-bold px-2 py-1 rounded-lg shadow-md whitespace-nowrap ${
+                      isSelected
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-gray-950 dark:bg-white text-white dark:text-gray-900'
+                    }`}>
+                      {day.count} {day.count === 1 ? 'lead' : 'leads'} ({day.date})
                     </div>
-                    <div className="w-1.5 h-1.5 bg-gray-950 dark:bg-white rotate-45 -mt-1" />
+                    <div className={`w-1.5 h-1.5 rotate-45 -mt-1 ${
+                      isSelected ? 'bg-emerald-600' : 'bg-gray-950 dark:bg-white'
+                    }`} />
                   </div>
                   {/* Vertical Bar */}
                   <div
-                    style={{ height: `${Math.max(heightPercent, 2)}%` }}
-                    className="w-full rounded-t bg-gradient-to-t from-emerald-500/20 to-emerald-500 hover:from-emerald-400 hover:to-teal-400 transition-all cursor-pointer shadow-inner"
+                    style={{ height: `${Math.max(heightPercent, day.count > 0 ? 6 : 2)}%` }}
+                    className={`w-full rounded-t transition-all ${
+                      isSelected
+                        ? 'bg-gradient-to-t from-emerald-600 to-teal-400 ring-2 ring-emerald-400/70 shadow-md shadow-emerald-500/20'
+                        : day.count > 0
+                          ? 'bg-gradient-to-t from-emerald-500/25 to-emerald-500 group-hover:from-emerald-400 group-hover:to-teal-400 shadow-inner'
+                          : 'bg-gray-200 dark:bg-gray-800 group-hover:bg-gray-300 dark:group-hover:bg-gray-700'
+                    }`}
                   />
-                </div>
+                </button>
               )
             })}
           </div>
@@ -355,6 +407,166 @@ function AnalyticsContent() {
             <span>{stats.timeline?.[0]?.date}</span>
             <span>{stats.timeline?.[14]?.date}</span>
             <span>{stats.timeline?.[29]?.date}</span>
+          </div>
+
+          {/* Day-wise Leads Breakdown Panel */}
+          <div className="mt-6 pt-5 border-t border-gray-200 dark:border-gray-800">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-4">
+              <div>
+                <h4 className="text-sm font-bold text-gray-900 dark:text-white flex items-center gap-2 flex-wrap">
+                  <span>Leads on {formatDisplayDate(inspectorDate)}</span>
+                  {!inspectorLoading && (
+                    <span className="px-2 py-0.5 text-[10px] font-extrabold rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border border-emerald-200/60 dark:border-emerald-900/40">
+                      {inspectorLeads.length} {inspectorLeads.length === 1 ? 'lead' : 'leads'}
+                    </span>
+                  )}
+                </h4>
+                <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
+                  Showing specific leads received on this date (UTC day window, matching the chart bars above)
+                </p>
+              </div>
+
+              {/* Date Navigation Controls */}
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setInspectorDate(prev => shiftDateKey(prev, -1))}
+                  className="p-2 rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-600 dark:text-gray-300 transition-colors"
+                  title="Previous day"
+                  aria-label="Previous day"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <input
+                  type="date"
+                  value={inspectorDate}
+                  onChange={e => e.target.value && setInspectorDate(e.target.value)}
+                  className="px-3 py-1.5 text-xs text-gray-900 dark:text-white bg-gray-50 dark:bg-gray-950 rounded-xl border border-gray-200 dark:border-gray-800 focus:outline-none focus:ring-1 focus:ring-emerald-500 cursor-pointer"
+                />
+                <button
+                  type="button"
+                  onClick={() => setInspectorDate(prev => shiftDateKey(prev, 1))}
+                  disabled={inspectorDate >= todayKey}
+                  className="p-2 rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-600 dark:text-gray-300 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                  title="Next day"
+                  aria-label="Next day"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+                {inspectorDate !== todayKey && (
+                  <button
+                    type="button"
+                    onClick={() => setInspectorDate(todayKey)}
+                    className="px-3 py-1.5 text-[11px] font-bold rounded-xl border border-emerald-200 dark:border-emerald-900/50 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 transition-colors"
+                  >
+                    Today
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Search & Stage Filter Chips */}
+            {inspectorLeads.length > 0 && (
+              <div className="space-y-3 mb-4">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    placeholder="Filter by name, phone, stage, or assigned agent..."
+                    value={inspectorSearch}
+                    onChange={e => setInspectorSearch(e.target.value)}
+                    className="w-full pl-9 pr-4 py-2 text-xs text-gray-900 dark:text-white bg-gray-50 dark:bg-gray-950 rounded-xl border border-gray-200 dark:border-gray-800 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  />
+                </div>
+                {Object.keys(inspectorStageCounts).length > 1 && (
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setInspectorStage('all')}
+                      className={`px-2.5 py-1 rounded-full text-[10px] font-bold transition-colors ${
+                        inspectorStage === 'all'
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700'
+                      }`}
+                    >
+                      All ({inspectorLeads.length})
+                    </button>
+                    {Object.entries(inspectorStageCounts).map(([stage, count]) => (
+                      <button
+                        type="button"
+                        key={stage}
+                        onClick={() => setInspectorStage(stage)}
+                        className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase transition-colors ${
+                          inspectorStage === stage
+                            ? 'bg-emerald-600 text-white'
+                            : STAGE_COLORS[stage] || 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300'
+                        }`}
+                      >
+                        {stage.replace(/_/g, ' ')} ({count})
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Day-wise Leads List */}
+            {inspectorLoading ? (
+              <div className="py-10 flex items-center justify-center gap-2 text-xs text-gray-400">
+                <RefreshCw className="w-4 h-4 animate-spin text-emerald-500" />
+                Loading leads for {formatDisplayDate(inspectorDate)}...
+              </div>
+            ) : filteredInspectorLeads.length === 0 ? (
+              <div className="py-10 text-center text-xs text-gray-400 bg-gray-50/60 dark:bg-gray-950/40 rounded-xl border border-dashed border-gray-200 dark:border-gray-800">
+                {inspectorLeads.length > 0
+                  ? 'No leads match your current filter.'
+                  : `No leads came in on ${formatDisplayDate(inspectorDate)}.`}
+              </div>
+            ) : (
+              <div className="max-h-80 overflow-y-auto rounded-xl border border-gray-200 dark:border-gray-800 divide-y divide-gray-100 dark:divide-gray-800/80">
+                {filteredInspectorLeads.map((lead) => {
+                  const stageKey = lead.stage || 'new'
+                  const stageColor = STAGE_COLORS[stageKey] || 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300'
+                  return (
+                    <div
+                      key={lead.id}
+                      className="px-4 py-3 flex items-center justify-between gap-3 text-xs hover:bg-gray-50 dark:hover:bg-gray-800/40 transition-colors"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="font-semibold text-gray-900 dark:text-white truncate">
+                          {lead.name || `Lead (${lead.phone_number || 'Unknown'})`}
+                        </p>
+                        <div className="flex items-center flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
+                          <span>{lead.phone_number || 'N/A'}</span>
+                          <span>• {new Date(lead.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                          {lead.assigned_name && (
+                            <span className="inline-flex items-center gap-1 text-gray-600 dark:text-gray-300">
+                              <User className="w-3 h-3 text-gray-400" />
+                              {lead.assigned_name}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase ${stageColor}`}>
+                          {stageKey.replace(/_/g, ' ')}
+                        </span>
+                        {lead.phone_number && (
+                          <Link
+                            href={`/chats?phone=${encodeURIComponent(lead.phone_number)}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-gray-100 dark:bg-gray-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-gray-600 dark:text-gray-300 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors text-[11px] font-semibold"
+                            title="Open Chat"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">Chat</span>
+                          </Link>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
           </div>
         </div>
 
@@ -456,87 +668,6 @@ function AnalyticsContent() {
                   </div>
                 </div>
               </div>
-            </div>
-
-            {/* Daily Leads Inspector Section */}
-            <div className="mt-8 pt-6 border-t border-gray-150 dark:border-gray-800">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-                <div>
-                  <h4 className="text-sm font-bold text-gray-900 dark:text-white flex items-center gap-2">
-                    Daily Leads Inspector
-                    {!inspectorLoading && (
-                      <span className="px-2 py-0.5 text-[9px] font-black rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400">
-                        {inspectorLeads.length} {inspectorLeads.length === 1 ? 'lead' : 'leads'}
-                      </span>
-                    )}
-                  </h4>
-                  <p className="text-[11px] text-gray-400">Select a date to view all leads acquired on that day</p>
-                </div>
-                
-                {/* Date Picker Input */}
-                <input
-                  type="date"
-                  value={inspectorDate}
-                  onChange={e => setInspectorDate(e.target.value)}
-                  className="px-3 py-2 text-xs text-gray-900 dark:text-white bg-gray-50 dark:bg-gray-950 rounded-xl border border-gray-200 dark:border-gray-855 focus:outline-none focus:ring-1 focus:ring-emerald-500 cursor-pointer"
-                />
-              </div>
-
-              {/* Search Inside Inspector */}
-              {inspectorLeads.length > 0 && (
-                <div className="relative mb-3">
-                  <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-2.5" />
-                  <input
-                    type="text"
-                    placeholder="Filter by name or phone..."
-                    value={inspectorSearch}
-                    onChange={e => setInspectorSearch(e.target.value)}
-                    className="w-full pl-9 pr-4 py-2 text-[11px] text-gray-905 dark:text-white bg-gray-50 dark:bg-gray-950 rounded-lg border border-gray-150 dark:border-gray-855 focus:outline-none"
-                  />
-                </div>
-              )}
-
-              {/* Inspector Content */}
-              {inspectorLoading ? (
-                <div className="py-8 flex items-center justify-center gap-2 text-xs text-gray-400">
-                  <RefreshCw className="w-4 h-4 animate-spin text-emerald-500" />
-                  Loading leads...
-                </div>
-              ) : filteredInspectorLeads.length === 0 ? (
-                <div className="py-8 text-center text-xs text-gray-400">
-                  {inspectorLeads.length > 0 ? 'No matching leads found.' : 'No leads ingested on this date.'}
-                </div>
-              ) : (
-                <div className="max-h-60 overflow-y-auto space-y-2 pr-1 divide-y divide-gray-100 dark:divide-gray-800/60">
-                  {filteredInspectorLeads.map((lead) => {
-                    const stageColor = STAGE_COLORS[lead.stage] || 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300'
-                    return (
-                      <div key={lead.id} className="pt-2 first:pt-0 flex items-center justify-between gap-3 text-xs">
-                        <div className="min-w-0">
-                          <p className="font-semibold text-gray-900 dark:text-white truncate">
-                            {lead.name || `Lead (${lead.phone_number})`}
-                          </p>
-                          <p className="text-[10px] text-gray-400 block mt-0.5">
-                            Phone: {lead.phone_number || 'N/A'} • Received: {new Date(lead.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase ${stageColor}`}>
-                            {lead.stage}
-                          </span>
-                          <Link
-                            href={`/chats?phone=${lead.phone_number}`}
-                            className="p-1.5 rounded-lg bg-gray-50 dark:bg-gray-850 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-gray-400 hover:text-emerald-500 transition-colors"
-                            title="Open Chat"
-                          >
-                            <MessageSquare className="w-3.5 h-3.5" />
-                          </Link>
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
             </div>
           </div>
 

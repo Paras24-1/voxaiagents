@@ -11,8 +11,8 @@ export async function GET(req: NextRequest) {
     const profile = await getUserProfile(req)
     if (!profile) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-    const { userId, orgId, role } = profile
-    const isStaffEmployee = role !== 'owner' && role !== 'admin'
+    const { userId, orgId, role, showAllLeads } = profile
+    const isStaffEmployee = role !== 'owner' && role !== 'admin' && !showAllLeads
 
     const searchParams = new URL(req.url).searchParams
     const search = searchParams.get('search') || ''

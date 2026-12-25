@@ -53,14 +53,15 @@ export async function GET(req: NextRequest) {
 
     // Construct 30-day timeline from pre-aggregated daily counts (0 extra queries)
     const dailyMap = stats.dailyTimeline || {}
-    const timeline: Array<{ date: string; count: number }> = []
+    const timeline: Array<{ date: string; dateKey: string; count: number }> = []
 
     for (let i = 29; i >= 0; i--) {
       const d = new Date()
       d.setDate(d.getDate() - i)
       const dateKey = d.toISOString().split('T')[0]
       timeline.push({
-        date: d.toLocaleDateString([], { month: 'short', day: 'numeric' }),
+        date: d.toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' }),
+        dateKey,
         count: dailyMap[dateKey] || 0
       })
     }

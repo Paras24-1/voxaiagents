@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { supabase } from '@/lib/supabaseClient'
+import { canMarkConversationRead } from '@/lib/constants'
 import { 
   Search, 
   Filter, 
@@ -988,7 +989,14 @@ function LeadsContent() {
     setNewMetaVal('')
 
     const targetConvId = lead.conversation_id || lead.id
-    if (targetConvId) {
+    const assignedTo = (lead as any).assigned_to || (lead as any).conversations?.assigned_to
+    const allowMark = canMarkConversationRead({
+      orgId: profile?.org_id,
+      role: profile?.role,
+      userId: profile?.id,
+      assignedTo,
+    })
+    if (targetConvId && allowMark) {
       supabase.auth.getSession().then(({ data: { session } }) => {
         fetch(`/api/conversations/${targetConvId}`, {
           method: 'PATCH',

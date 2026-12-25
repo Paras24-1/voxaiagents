@@ -1,9 +1,10 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { X, UserPlus, Trash2, Shield, Phone, Mail, Check, Edit2, RefreshCw } from 'lucide-react'
+import { X, UserPlus, Trash2, Shield, Phone, Mail, Check, Edit2, RefreshCw, Eye } from 'lucide-react'
 import { supabase } from '@/lib/supabaseClient'
 import { useOrg } from '@/contexts/OrgContext'
+import { isSnehaBinduOrg, AssignmentMode } from '@/lib/constants'
 
 import { createPortal } from 'react-dom'
 
@@ -14,6 +15,7 @@ interface User {
   phone_number?: string
   role: 'admin' | 'employee' | 'owner'
   is_active: boolean
+  show_all_leads?: boolean
   created_at: string
 }
 
@@ -36,11 +38,90 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
   const { org } = useOrg()
+  const isSnehaBindu = isSnehaBinduOrg(org?.id)
+  const [assignmentMode, setAssignmentMode] = useState<AssignmentMode>('round_robin')
+  const [savingAssignmentMode, setSavingAssignmentMode] = useState(false)
+  const [togglingShowAllId, setTogglingShowAllId] = useState<string | null>(null)
 
   useEffect(() => {
     setMounted(true)
     fetchUsers()
   }, [])
+
+  useEffect(() => {
+    if (!isSnehaBindu) return
+    const loadAssignmentMode = async () => {
+      try {
+        const token = await getToken()
+        const res = await fetch('/api/settings', {
+          headers: { 'Authorization': `Bearer ${token}` }
+        })
+        if (res.ok) {
+          const data = await res.json()
+          if (data.assignment_mode === 'manual' || data.assignment_mode === 'round_robin') {
+            setAssignmentMode(data.assignment_mode)
+          }
+        }
+      } catch (err) {
+        console.error('Failed to load assignment mode:', err)
+      }
+    }
+    loadAssignmentMode()
+  }, [isSnehaBindu])
+
+  const handleAssignmentModeChange = async (mode: AssignmentMode) => {
+    if (savingAssignmentMode || assignmentMode === mode) return
+    setSavingAssignmentMode(true)
+    setError('')
+    setSuccess('')
+    try {
+      const token = await getToken()
+      const res = await fetch('/api/settings', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({ assignment_mode: mode })
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Failed to update assignment mode')
+      setAssignmentMode(mode)
+      setSuccess(
+        mode === 'round_robin'
+          ? 'Incoming leads will now auto-assign via Round-Robin.'
+          : 'Incoming leads will stay unassigned for manual assignment.'
+      )
+    } catch (err: any) {
+      setError(err.message || 'Failed to update assignment mode')
+    } finally {
+      setSavingAssignmentMode(false)
+    }
+  }
+
+  const handleToggleShowAll = async (userId: string, current: boolean) => {
+    setTogglingShowAllId(userId)
+    setError('')
+    try {
+      const token = await getToken()
+      const res = await fetch('/api/users', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({ userId, show_all_leads: !current })
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Failed to update view permission')
+      setUsers(prev => prev.map(u => u.id === userId ? { ...u, show_all_leads: !current } : u))
+      setSuccess(!current ? 'Show All enabled for this employee.' : 'Show All disabled — employee sees only assigned leads.')
+    } catch (err: any) {
+      setError(err.message || 'Failed to update view permission')
+    } finally {
+      setTogglingShowAllId(null)
+    }
+  }
 
   const getToken = async () => {
     const { data: { session } } = await supabase.auth.getSession()
@@ -180,6 +261,43 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
           {success && (
             <div className="p-3.5 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-xs text-emerald-400">
               {success}
+            </div>
+          )}
+
+          {isSnehaBindu && (
+            <div className="p-4 bg-slate-950 rounded-2xl border border-slate-800 space-y-3">
+              <div>
+                <h3 className="text-xs font-bold text-white">Incoming Lead Assignment Mode</h3>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Choose whether new incoming leads rotate automatically across active employees or stay unassigned for manual assignment.
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={savingAssignmentMode}
+                  onClick={() => handleAssignmentModeChange('round_robin')}
+                  className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition-all ${
+                    assignmentMode === 'round_robin'
+                      ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-400'
+                      : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Round-Robin (Auto)
+                </button>
+                <button
+                  type="button"
+                  disabled={savingAssignmentMode}
+                  onClick={() => handleAssignmentModeChange('manual')}
+                  className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition-all ${
+                    assignmentMode === 'manual'
+                      ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-400'
+                      : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Manual Assign Only
+                </button>
+              </div>
             </div>
           )}
 
@@ -332,6 +450,22 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
+                    {isSnehaBindu && user.role === 'employee' && (
+                      <button
+                        type="button"
+                        disabled={togglingShowAllId === user.id}
+                        onClick={() => handleToggleShowAll(user.id, Boolean(user.show_all_leads))}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold border transition-all ${
+                          user.show_all_leads
+                            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
+                            : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-white'
+                        }`}
+                        title={user.show_all_leads ? 'Showing all customers & leads — click to restrict to assigned only' : 'Showing assigned only — click to enable Show All'}
+                      >
+                        <Eye className="w-3 h-3" />
+                        <span>{user.show_all_leads ? 'Show All: ON' : 'Show All: OFF'}</span>
+                      </button>
+                    )}
                     {user.role === 'employee' && (
                       <button
                         onClick={() => handleToggleActive(user.id, user.is_active)}

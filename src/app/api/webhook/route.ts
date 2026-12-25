@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase'
 import { isOsmoOrg, syncOsmoPhonebooks, invalidateUnifiedCache, cleanPhone } from '@/lib/osmoPhonebooks'
 import { recalcCampaign } from '@/lib/campaigns'
+import { isSnehaBinduOrg, parseAssignmentMode } from '@/lib/constants'
 
 // In-memory caching layer to eliminate repeated database queries during webhook traffic bursts
 interface CacheEntry<T> {
@@ -543,7 +544,18 @@ export async function POST(req: NextRequest) {
     let assignedTo = existing?.assigned_to || null
 
     if (direction === 'incoming' && !assignedTo && !SKIP_ROUND_ROBIN_ORGS.has(orgId)) {
-      assignedTo = await getNextEmployee(orgId)
+      let shouldAutoAssign = true
+      if (isSnehaBinduOrg(orgId)) {
+        const { data: sbSettings } = await supabaseAdmin
+          .from('organization_settings')
+          .select('ai_system_prompt')
+          .eq('org_id', orgId)
+          .maybeSingle()
+        shouldAutoAssign = parseAssignmentMode(sbSettings?.ai_system_prompt) === 'round_robin'
+      }
+      if (shouldAutoAssign) {
+        assignedTo = await getNextEmployee(orgId)
+      }
     }
 
     // If this is an incoming message on a conversation paused by an earlier smb_message_echoes reply,

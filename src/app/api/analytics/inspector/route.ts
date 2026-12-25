@@ -31,7 +31,7 @@ export async function GET(req: NextRequest) {
     while (true) {
       const { data, error } = await supabaseAdmin
         .from('conversations')
-        .select('id, name, phone_number, created_at, stage')
+        .select('id, name, phone_number, created_at, stage, assigned_to')
         .eq('org_id', orgId)
         .gte('created_at', startDate)
         .lte('created_at', endDate)
@@ -45,7 +45,34 @@ export async function GET(req: NextRequest) {
       from += 1000
     }
 
-    return NextResponse.json({ leads: conversations })
+    // Resolve assigned agent names in a single query
+    const assignedIds = Array.from(
+      new Set(conversations.map(c => c.assigned_to).filter(Boolean))
+    )
+    let userMap: Record<string, string> = {}
+    if (assignedIds.length > 0) {
+      const { data: users } = await supabaseAdmin
+        .from('users')
+        .select('id, name, email')
+        .eq('org_id', orgId)
+        .in('id', assignedIds)
+      if (users) {
+        for (const u of users) {
+          userMap[u.id] = u.name || u.email || 'Agent'
+        }
+      }
+    }
+
+    const enriched = conversations.map(c => ({
+      ...c,
+      assigned_name: c.assigned_to ? (userMap[c.assigned_to] || null) : null
+    }))
+
+    return NextResponse.json({
+      date: dateStr,
+      count: enriched.length,
+      leads: enriched
+    })
   } catch (err: unknown) {
     const error = err instanceof Error ? err.message : 'Unknown error'
     return NextResponse.json({ error }, { status: 500 })

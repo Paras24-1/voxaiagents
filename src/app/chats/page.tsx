@@ -14,6 +14,7 @@ import LeadPanel from '@/components/chat/LeadPanel'
 import Sidebar from '@/components/Sidebar'
 
 import { Conversation, Lead } from '@/types'
+import { canMarkConversationRead } from '@/lib/constants'
 
 import {
   MessageSquare,
@@ -66,10 +67,20 @@ function ChatsPageContent() {
   }, [])
 
   const handleSelect = useCallback(async (conv: Conversation) => {
-    conv.unread_count = 0
-    setSelected({ ...conv, unread_count: 0 })
+    const allowMark = canMarkConversationRead({
+      orgId: org?.id,
+      role: profile?.role,
+      userId: profile?.id,
+      assignedTo: conv.assigned_to,
+    })
+    if (allowMark) {
+      conv.unread_count = 0
+      setSelected({ ...conv, unread_count: 0 })
+      window.dispatchEvent(new CustomEvent('update-conversation', { detail: { ...conv, unread_count: 0 } }))
+    } else {
+      setSelected({ ...conv })
+    }
     setMobileView('chat')
-    window.dispatchEvent(new CustomEvent('update-conversation', { detail: { ...conv, unread_count: 0 } }))
 
     const cleanP = (conv.phone_number || '').replace(/\D/g, '').slice(-10)
     if (cleanP && typeof window !== 'undefined') {
@@ -92,7 +103,7 @@ function ChatsPageContent() {
     } catch {
       setLead(null)
     }
-  }, [])
+  }, [org?.id, profile?.role, profile?.id])
 
   // Auto-focus selected lead's chat from URL query parameter
   useEffect(() => {
