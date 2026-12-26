@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin, getOrgId } from '@/lib/supabase'
+import { BRIDAL_TASSEL_ORG_ID } from '@/lib/constants'
 
 export async function POST(req: NextRequest) {
   try {
@@ -44,6 +45,7 @@ export async function POST(req: NextRequest) {
 
     const targetAssignedTo = assigned_to || null
     const targetStatus = targetAssignedTo ? 'assigned' : 'unassigned'
+    const isBridalTassel = orgId === BRIDAL_TASSEL_ORG_ID
 
     // Update conversations in batches of 200
     const BATCH_SIZE = 200
@@ -56,7 +58,8 @@ export async function POST(req: NextRequest) {
         .from('conversations')
         .update({
           assigned_to: targetAssignedTo,
-          assignment_status: targetStatus
+          assignment_status: targetStatus,
+          ...(isBridalTassel && targetAssignedTo ? { ai_mode: false } : {})
         })
         .eq('org_id', orgId)
         .in('id', batch)

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin, getUserProfile } from '@/lib/supabase'
 import { isOsmoOrg, syncOsmoPhonebooks, invalidateUnifiedCache } from '@/lib/osmoPhonebooks'
-import { canMarkConversationRead } from '@/lib/constants'
+import { canMarkConversationRead, BRIDAL_TASSEL_ORG_ID } from '@/lib/constants'
 
 export const dynamic = 'force-dynamic'
 
@@ -177,6 +177,12 @@ export async function PATCH(
         }
         filteredBody[key] = body[key]
       }
+    }
+
+    // For Bridal Tassel: assigning a lead switches it to manual mode (ai_mode = false)
+    const bridalAssigning = profile.orgId === BRIDAL_TASSEL_ORG_ID && Boolean(body.assigned_to)
+    if (bridalAssigning) {
+      filteredBody.ai_mode = false
     }
 
     // Handle explicit lead_type update
@@ -411,6 +417,19 @@ export async function PATCH(
           }
         }
       }
+    }
+
+    if (bridalAssigning) {
+      await supabaseAdmin
+        .from('conversation_assignments')
+        .upsert({
+          conversation_id: conv.id,
+          org_id: profile.orgId,
+          assigned_to: body.assigned_to,
+          assigned_by: profile.userId,
+          status: 'active',
+          assigned_at: new Date().toISOString()
+        }, { onConflict: 'conversation_id' })
     }
 
     if (body.unread_count === 0 && allowMarkRead && conv.phone_number) {

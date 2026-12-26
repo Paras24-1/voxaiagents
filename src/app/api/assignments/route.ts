@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin, getOrgId } from '@/lib/supabase'
+import { BRIDAL_TASSEL_ORG_ID } from '@/lib/constants'
 
 export async function POST(req: NextRequest) {
   try {
@@ -23,11 +24,13 @@ export async function POST(req: NextRequest) {
     }
 
     // Update conversation (verify tenancy with org_id)
+    const isBridalTassel = orgId === BRIDAL_TASSEL_ORG_ID
     const { error: convError } = await supabaseAdmin
       .from('conversations')
       .update({
         assigned_to: assigned_to || null,
-        assignment_status: assigned_to ? 'assigned' : 'unassigned'
+        assignment_status: assigned_to ? 'assigned' : 'unassigned',
+        ...(isBridalTassel && assigned_to ? { ai_mode: false } : {})
       })
       .eq('id', conversation_id)
       .eq('org_id', orgId)

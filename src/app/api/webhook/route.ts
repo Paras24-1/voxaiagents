@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase'
 import { isOsmoOrg, syncOsmoPhonebooks, invalidateUnifiedCache, cleanPhone } from '@/lib/osmoPhonebooks'
 import { recalcCampaign } from '@/lib/campaigns'
-import { isSnehaBinduOrg, parseAssignmentMode } from '@/lib/constants'
+import { isSnehaBinduOrg, parseAssignmentMode, BRIDAL_TASSEL_ORG_ID } from '@/lib/constants'
 
 // In-memory caching layer to eliminate repeated database queries during webhook traffic bursts
 interface CacheEntry<T> {
@@ -598,6 +598,28 @@ export async function POST(req: NextRequest) {
         } else {
           const remainingMins = Math.ceil((SMB_ECHO_SILENCE_MS - (Date.now() - echoMs)) / 60000)
           console.log(`[webhook:smb_echo] Human handling active for ${phone_number} (${remainingMins}m remaining). Bot stays silent.`)
+        }
+      }
+
+      // For Bridal Tassel: if lead was switched to manual on assignment and 24h have elapsed since assignment,
+      // automatically turn AI mode back ON so the bot can respond again (unless an active echo pause is still running).
+      const echoStillActive = latestEcho && (Date.now() - new Date(latestEcho.timestamp || latestEcho.created_at).getTime() < SMB_ECHO_SILENCE_MS)
+      if (effectiveAiMode === undefined && !echoStillActive && orgId === BRIDAL_TASSEL_ORG_ID) {
+        const { data: assignRow } = await supabaseAdmin
+          .from('conversation_assignments')
+          .select('assigned_at')
+          .eq('conversation_id', existing.id)
+          .eq('org_id', orgId)
+          .maybeSingle()
+
+        if (assignRow?.assigned_at) {
+          const assignedMs = new Date(assignRow.assigned_at).getTime()
+          const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000
+          if (!isNaN(assignedMs) && Date.now() - assignedMs >= TWENTY_FOUR_HOURS_MS) {
+            effectiveAiMode = true
+            existing.ai_mode = true
+            console.log(`[webhook:bridal-tassel] 24h post-assignment elapsed for ${phone_number} (conv ${existing.id}). Auto-resuming AI mode.`)
+          }
         }
       }
     }
