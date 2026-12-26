@@ -1035,7 +1035,7 @@ app.post(['/api/plivo/incoming', '/api/plivo/incoming/:agentId'], async (req, re
   res.send(`<?xml version="1.0" encoding="UTF-8"?>
 <Response>
   <PreAnswer>
-    <Wait length="2" />
+    <Wait length="1" />
   </PreAnswer>
   <Record action="${recordCallbackUrl}" method="POST" recordSession="true" redirect="false" fileFormat="mp3" maxLength="1800" />
   <Stream bidirectional="true" keepCallAlive="true" contentType="audio/x-mulaw;rate=8000">${wsProtocol}://${host}/plivo-stream/${agentId}?callUuid=${callUuid}&amp;customerPhone=${encodeURIComponent(fromNumber)}</Stream>
@@ -1151,8 +1151,8 @@ app.post('/api/plivo/transfer-callback', async (req, res) => {
   res.type('text/xml');
   res.send(`<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Speak voice="WOMAN" language="en-US">Please hold while I connect you to a human agent.</Speak>
-  <Dial action="${actionUrl}" callerId="${callerId}">
+  <Speak language="hi-IN">कृपया प्रतीक्षा करें, आपकी कॉल जोड़ी जा रही है।</Speak>
+  <Dial action="${actionUrl}" callerId="${callerId}" timeout="20">
     <Number>${targetNumber}</Number>
   </Dial>
 </Response>`);
@@ -1206,6 +1206,59 @@ app.all('/api/plivo/events', async (req, res) => {
   }
 
   if (params.action === 'dial-ended') {
+    const dialStatus = String(params.DialStatus || params.CallStatus || '').toLowerCase();
+    const wasAnswered = dialStatus === 'completed' || dialStatus === 'answered';
+    if (!wasAnswered) {
+      console.log(`[Plivo Transfer Fallback] Transfer unanswered (status=${dialStatus || 'unknown'}) for ${callUuid}; flagging callback.`);
+      if (supabase && callUuid) {
+        try {
+          const { data: cl } = await supabase
+            .from('call_logs')
+            .select('id, organization_id, from_phone_number, lead_details')
+            .eq('call_sid', callUuid)
+            .maybeSingle();
+          if (cl) {
+            const nextDetails = {
+              ...(cl.lead_details || {}),
+              human_callback_promised: true,
+              callback_resolved: false,
+              callback_reason: `Transfer unanswered (${dialStatus || 'no-answer'})`
+            };
+            await supabase.from('call_logs').update({ lead_details: nextDetails }).eq('id', cl.id);
+
+            const cleanNum = String(cl.from_phone_number || '').replace(/\D/g, '').slice(-10);
+            if (cleanNum.length >= 7) {
+              const { data: leadRow } = await supabase
+                .from('leads')
+                .select('id, metadata')
+                .eq('org_id', cl.organization_id)
+                .ilike('phone_number', `%${cleanNum}`)
+                .limit(1)
+                .maybeSingle();
+              if (leadRow) {
+                const m = typeof leadRow.metadata === 'object' && leadRow.metadata ? leadRow.metadata : {};
+                await supabase.from('leads').update({
+                  metadata: {
+                    ...m,
+                    human_callback_promised: true,
+                    callback_resolved: false,
+                    callback_reason: nextDetails.callback_reason
+                  }
+                }).eq('id', leadRow.id);
+              }
+            }
+          }
+        } catch (cbErr) {
+          console.error('[Plivo Transfer Fallback] Error flagging callback:', cbErr.message);
+        }
+      }
+      res.type('text/xml');
+      return res.send(`<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Speak language="hi-IN">माफ़ कीजिए, अभी हमारे प्रतिनिधि कॉल नहीं उठा पा रहे हैं। हमारी टीम आपको जल्द ही वापस कॉल करेगी। धन्यवाद।</Speak>
+  <Hangup />
+</Response>`);
+    }
     res.type('text/xml');
     return res.send('<?xml version="1.0" encoding="UTF-8"?><Response><Hangup /></Response>');
   }
@@ -1689,6 +1742,59 @@ app.all('/api/vobiz/events', async (req, res) => {
   }
 
   if (params.action === 'dial-ended') {
+    const dialStatus = String(params.DialStatus || params.CallStatus || '').toLowerCase();
+    const wasAnswered = dialStatus === 'completed' || dialStatus === 'answered';
+    if (!wasAnswered) {
+      console.log(`[Plivo Transfer Fallback] Transfer unanswered (status=${dialStatus || 'unknown'}) for ${callUuid}; flagging callback.`);
+      if (supabase && callUuid) {
+        try {
+          const { data: cl } = await supabase
+            .from('call_logs')
+            .select('id, organization_id, from_phone_number, lead_details')
+            .eq('call_sid', callUuid)
+            .maybeSingle();
+          if (cl) {
+            const nextDetails = {
+              ...(cl.lead_details || {}),
+              human_callback_promised: true,
+              callback_resolved: false,
+              callback_reason: `Transfer unanswered (${dialStatus || 'no-answer'})`
+            };
+            await supabase.from('call_logs').update({ lead_details: nextDetails }).eq('id', cl.id);
+
+            const cleanNum = String(cl.from_phone_number || '').replace(/\D/g, '').slice(-10);
+            if (cleanNum.length >= 7) {
+              const { data: leadRow } = await supabase
+                .from('leads')
+                .select('id, metadata')
+                .eq('org_id', cl.organization_id)
+                .ilike('phone_number', `%${cleanNum}`)
+                .limit(1)
+                .maybeSingle();
+              if (leadRow) {
+                const m = typeof leadRow.metadata === 'object' && leadRow.metadata ? leadRow.metadata : {};
+                await supabase.from('leads').update({
+                  metadata: {
+                    ...m,
+                    human_callback_promised: true,
+                    callback_resolved: false,
+                    callback_reason: nextDetails.callback_reason
+                  }
+                }).eq('id', leadRow.id);
+              }
+            }
+          }
+        } catch (cbErr) {
+          console.error('[Plivo Transfer Fallback] Error flagging callback:', cbErr.message);
+        }
+      }
+      res.type('text/xml');
+      return res.send(`<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Speak language="hi-IN">माफ़ कीजिए, अभी हमारे प्रतिनिधि कॉल नहीं उठा पा रहे हैं। हमारी टीम आपको जल्द ही वापस कॉल करेगी। धन्यवाद।</Speak>
+  <Hangup />
+</Response>`);
+    }
     res.type('text/xml');
     return res.send('<?xml version="1.0" encoding="UTF-8"?><Response><Hangup /></Response>');
   }
@@ -2777,6 +2883,13 @@ wss.on('connection', async (ws, request) => {
         if (agentConfig && agentConfig.telephone_number) {
           redirectUrl += `&callerId=${encodeURIComponent(agentConfig.telephone_number)}`;
         }
+        // Wait briefly for the bot's transfer announcement audio to finish playing before redirecting
+        const transferWaitStart = Date.now();
+        while (typeof plivoAudioQueue !== 'undefined' && plivoAudioQueue.length > 0 && Date.now() - transferWaitStart < 1800) {
+          await new Promise(r => setTimeout(r, 150));
+        }
+        await new Promise(r => setTimeout(r, 350));
+
         const plivoUrl = `https://api.plivo.com/v1/Account/${authId}/Call/${callSid}/`;
         console.log(`[Plivo Transfer] Updating call ${callSid} with aleg_url=${redirectUrl}`);
 
