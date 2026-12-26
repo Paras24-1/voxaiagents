@@ -1039,7 +1039,6 @@ app.post(['/api/plivo/incoming', '/api/plivo/incoming/:agentId'], async (req, re
   </PreAnswer>
   <Record action="${recordCallbackUrl}" method="POST" recordSession="true" redirect="false" fileFormat="mp3" maxLength="1800" />
   <Stream bidirectional="true" keepCallAlive="true" contentType="audio/x-mulaw;rate=8000">${wsProtocol}://${host}/plivo-stream/${agentId}?callUuid=${callUuid}&amp;customerPhone=${encodeURIComponent(fromNumber)}</Stream>
-  <Hangup />
 </Response>`);
 });
 
@@ -2801,7 +2800,7 @@ wss.on('connection', async (ws, request) => {
         console.log(`[Plivo Transfer] Call ${callSid} redirected successfully to ${targetNumber}. Response: ${plivoBodyText}`);
         success = true;
 
-        // Release <Stream keepCallAlive="true"> lock so Plivo immediately executes aleg_url
+        // Let Plivo's aleg_url takeover close the stream naturally; clean up sockets after 2.5s if still open
         setTimeout(() => {
           try {
             flushPlivoQueue();
@@ -2810,7 +2809,7 @@ wss.on('connection', async (ws, request) => {
           } catch (closeErr) {
             console.error('[Plivo Transfer] Error closing stream sockets:', closeErr.message);
           }
-        }, 150);
+        }, 2500);
       } else if (pathname === '/webRTC-stream') {
         ws.send(JSON.stringify({
           event: 'callTransferSimulated',
