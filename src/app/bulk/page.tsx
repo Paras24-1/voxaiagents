@@ -1250,22 +1250,29 @@ function CampaignHistory({ campaigns, onRefresh }: { campaigns: Campaign[]; onRe
   return (
     <div className="space-y-3">
       {campaigns.map((campaign) => {
-        const processed    = campaign.status === 'completed'
+        const sentOnly       = campaign.sent || 0
+        const deliveredTotal = campaign.delivered || 0 // DB already counts status IN ('delivered', 'read')
+        const readTotal      = campaign.read || 0
+        const failedTotal    = campaign.failed || 0
+        const totalSent      = sentOnly + deliveredTotal // cumulative: all messages accepted by WhatsApp
+        const totalAttempted = totalSent + failedTotal
+        const processed      = campaign.status === 'completed'
           ? campaign.total
-          : Math.min(campaign.total, (campaign.sent || 0) + (campaign.delivered || 0) + (campaign.failed || 0))
-        const pct          = campaign.status === 'completed'
+          : Math.min(campaign.total, totalAttempted)
+        const pct            = campaign.status === 'completed'
           ? 100
           : (campaign.total > 0 ? Math.min(100, Math.round((processed / campaign.total) * 100)) : 0)
 
-        const totalAttempted = (campaign.sent || 0) + (campaign.delivered || 0) + (campaign.failed || 0)
-        const deliveryRate   = totalAttempted > 0
-          ? Math.min(100, Math.round(((campaign.delivered || 0) / totalAttempted) * 100))
+        const sentRate       = campaign.total > 0
+          ? Math.min(100, Math.round((totalSent / campaign.total) * 100))
           : 0
-        const readCount      = campaign.read || 0
-        const readRate       = (campaign.delivered || 0) > 0
-          ? Math.min(100, Math.round((readCount / (campaign.delivered || 0)) * 100))
+        const deliveryRate   = totalSent > 0
+          ? Math.min(100, Math.round((deliveredTotal / totalSent) * 100))
           : 0
-        const isExpanded   = expanded === campaign.id
+        const readRate       = deliveredTotal > 0
+          ? Math.min(100, Math.round((readTotal / deliveredTotal) * 100))
+          : 0
+        const isExpanded     = expanded === campaign.id
 
         return (
           <div key={campaign.id} className="bg-white dark:bg-gray-950 rounded-2xl border border-gray-200 dark:border-gray-800 overflow-hidden">
@@ -1318,18 +1325,18 @@ function CampaignHistory({ campaigns, onRefresh }: { campaigns: Campaign[]; onRe
               </div>
 
               <div className="grid grid-cols-5 gap-2 mt-3">
-                <MiniStat label="Total"     value={campaign.total}     color="text-gray-700 dark:text-gray-300" />
-                <MiniStat label="Sent"      value={campaign.sent}      color="text-blue-600" />
-                <MiniStat label="Delivered" value={campaign.delivered} color="text-green-600" />
-                <MiniStat label="Read"      value={readCount}          color="text-sky-500" />
-                <MiniStat label="Failed"    value={campaign.failed}    color="text-red-500" />
+                <MiniStat label="Total"     value={campaign.total}  color="text-gray-700 dark:text-gray-300" />
+                <MiniStat label="Sent"      value={totalSent}       color="text-blue-600"  sub={campaign.total > 0 ? `${sentRate}% of total` : undefined} />
+                <MiniStat label="Delivered" value={deliveredTotal}  color="text-green-600" sub={totalSent > 0 ? `${deliveryRate}% of sent` : undefined} />
+                <MiniStat label="Read"      value={readTotal}       color="text-sky-500"   sub={deliveredTotal > 0 ? `${readRate}% of delivered` : undefined} />
+                <MiniStat label="Failed"    value={failedTotal}     color="text-red-500" />
               </div>
 
-              {(campaign.delivered > 0 || campaign.sent > 0 || readCount > 0) && (
+              {(totalSent > 0 || deliveredTotal > 0 || readTotal > 0) && (
                 <p className="mt-2 text-[10px] text-gray-400">
-                  Delivery rate: <span className="text-green-600 font-medium">{deliveryRate}%</span>
+                  Delivery rate: <span className="text-green-600 font-medium">{deliveryRate}%</span> ({deliveredTotal}/{totalSent} sent)
                   {' · '}
-                  Read rate: <span className="text-sky-500 font-medium">{readRate}%</span>
+                  Read rate: <span className="text-sky-500 font-medium">{readRate}%</span> ({readTotal}/{deliveredTotal} delivered)
                 </p>
               )}
             </div>
@@ -1401,11 +1408,12 @@ function ReviewRow({ label, value }: { label: string; value: string }) {
   )
 }
 
-function MiniStat({ label, value, color }: { label: string; value: number; color: string }) {
+function MiniStat({ label, value, color, sub }: { label: string; value: number; color: string; sub?: string }) {
   return (
     <div className="text-center">
       <p className={`text-base font-bold ${color}`}>{value.toLocaleString()}</p>
       <p className="text-[10px] text-gray-400">{label}</p>
+      {sub && <p className="text-[9px] text-gray-400/80">{sub}</p>}
     </div>
   )
 }
