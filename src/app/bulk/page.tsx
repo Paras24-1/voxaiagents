@@ -31,6 +31,7 @@ interface Campaign {
   total: number
   sent: number
   delivered: number
+  read?: number
   failed: number
   scheduled_at: string | null
   started_at: string | null
@@ -173,7 +174,8 @@ export default function BulkMessagingPage() {
     total:     campaigns.length,
     sending:   campaigns.filter((c) => c.status === 'sending').length,
     completed: campaigns.filter((c) => c.status === 'completed').length,
-    delivered: campaigns.reduce((a, c) => a + c.delivered, 0),
+    delivered: campaigns.reduce((a, c) => a + (c.delivered || 0), 0),
+    read:      campaigns.reduce((a, c) => a + (c.read || 0), 0),
   }
 
   return (
@@ -202,11 +204,12 @@ export default function BulkMessagingPage() {
       </div>
   
       <div className="max-w-7xl mx-auto px-3 md:px-6 py-4 md:py-6 pb-24 md:pb-6">
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-          <StatCard icon={<MessageSquare className="w-5 h-5 text-blue-500" />}  label="Total Campaigns" value={stats.total} />
-          <StatCard icon={<RefreshCw    className="w-5 h-5 text-amber-500" />}  label="Active"          value={stats.sending} />
-          <StatCard icon={<CheckCircle  className="w-5 h-5 text-green-500" />}  label="Completed"       value={stats.completed} />
-          <StatCard icon={<TrendingUp   className="w-5 h-5 text-emerald-500" />} label="Total Delivered" value={stats.delivered} />
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
+          <StatCard icon={<MessageSquare className="w-5 h-5 text-blue-500" />}    label="Total Campaigns" value={stats.total} />
+          <StatCard icon={<RefreshCw     className="w-5 h-5 text-amber-500" />}   label="Active"          value={stats.sending} />
+          <StatCard icon={<CheckCircle   className="w-5 h-5 text-green-500" />}   label="Completed"       value={stats.completed} />
+          <StatCard icon={<TrendingUp    className="w-5 h-5 text-emerald-500" />} label="Total Delivered" value={stats.delivered} />
+          <StatCard icon={<Eye           className="w-5 h-5 text-sky-500" />}     label="Total Read"      value={stats.read} />
         </div>
         {tab === 'new' && (
           <NewCampaign onCreated={() => { fetchCampaigns(); setTab('history') }} />
@@ -1258,6 +1261,10 @@ function CampaignHistory({ campaigns, onRefresh }: { campaigns: Campaign[]; onRe
         const deliveryRate   = totalAttempted > 0
           ? Math.min(100, Math.round(((campaign.delivered || 0) / totalAttempted) * 100))
           : 0
+        const readCount      = campaign.read || 0
+        const readRate       = (campaign.delivered || 0) > 0
+          ? Math.min(100, Math.round((readCount / (campaign.delivered || 0)) * 100))
+          : 0
         const isExpanded   = expanded === campaign.id
 
         return (
@@ -1310,16 +1317,19 @@ function CampaignHistory({ campaigns, onRefresh }: { campaigns: Campaign[]; onRe
                 </div>
               </div>
 
-              <div className="grid grid-cols-4 gap-2 mt-3">
+              <div className="grid grid-cols-5 gap-2 mt-3">
                 <MiniStat label="Total"     value={campaign.total}     color="text-gray-700 dark:text-gray-300" />
                 <MiniStat label="Sent"      value={campaign.sent}      color="text-blue-600" />
                 <MiniStat label="Delivered" value={campaign.delivered} color="text-green-600" />
+                <MiniStat label="Read"      value={readCount}          color="text-sky-500" />
                 <MiniStat label="Failed"    value={campaign.failed}    color="text-red-500" />
               </div>
 
-              {(campaign.delivered > 0 || campaign.sent > 0) && (
+              {(campaign.delivered > 0 || campaign.sent > 0 || readCount > 0) && (
                 <p className="mt-2 text-[10px] text-gray-400">
                   Delivery rate: <span className="text-green-600 font-medium">{deliveryRate}%</span>
+                  {' · '}
+                  Read rate: <span className="text-sky-500 font-medium">{readRate}%</span>
                 </p>
               )}
             </div>
@@ -1343,6 +1353,7 @@ function CampaignHistory({ campaigns, onRefresh }: { campaigns: Campaign[]; onRe
                           <td className="px-4 py-2 text-gray-700 dark:text-gray-300">{c.name}</td>
                           <td className="px-4 py-2">
                             <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-medium ${
+                              c.status === 'read'      ? 'bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300' :
                               c.status === 'delivered' ? 'bg-green-100 text-green-700' :
                               c.status === 'sent'      ? 'bg-blue-100 text-blue-700' :
                               c.status === 'failed'    ? 'bg-red-100 text-red-600' :

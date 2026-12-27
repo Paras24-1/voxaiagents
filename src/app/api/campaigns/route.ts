@@ -14,7 +14,7 @@ export async function GET(req: NextRequest) {
 
     if (error) throw error
 
-    const formattedData = (data || []).map((c: any) => {
+    const formattedData = await Promise.all((data || []).map(async (c: any) => {
       let pbName = c.phonebook_name || null
       let body = c.template_body || ''
       if (body.includes('__PHONEBOOK__=')) {
@@ -24,12 +24,24 @@ export async function GET(req: NextRequest) {
           body = body.replace(match[0], '')
         }
       }
+
+      let readCount = typeof c.read === 'number' ? c.read : 0
+      try {
+        const { count } = await supabaseAdmin
+          .from('campaign_contacts')
+          .select('*', { count: 'exact', head: true })
+          .eq('campaign_id', c.id)
+          .eq('status', 'read')
+        if (typeof count === 'number') readCount = count
+      } catch {}
+
       return {
         ...c,
+        read: readCount,
         phonebook_name: pbName,
         template_body: body
       }
-    })
+    }))
 
     return NextResponse.json(formattedData)
   } catch (err) {
