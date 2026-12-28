@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin, getOrgId } from '@/lib/supabase'
+import { getWhatsAppWindowStatus, parseWindowTimestampMs } from '@/lib/whatsappWindow'
 
 export async function POST(req: NextRequest) {
   try {
@@ -31,7 +32,6 @@ export async function POST(req: NextRequest) {
     }
 
     const nowTime = Date.now()
-    const TWENTY_FOUR_HOURS = 24 * 60 * 60 * 1000
 
     const results: Array<{
       conversation_id: string
@@ -53,13 +53,39 @@ export async function POST(req: NextRequest) {
 
       await Promise.all(
         batch.map(async (conv) => {
-          const platform = conv.platform || 'whatsapp'
-          const lastIncoming = conv.last_incoming_message_at
-            ? new Date(conv.last_incoming_message_at).getTime()
-            : 0
+          const platform = (conv.platform || 'whatsapp').toLowerCase()
+          const lastIncomingMs = parseWindowTimestampMs(conv.last_incoming_message_at)
+          const windowStatus = getWhatsAppWindowStatus(lastIncomingMs, nowTime)
 
-          // 24-hour window check disabled — never skip
-          const is24hExpired = false
+          // Check DB fallback only if conversation row has null timestamp for WhatsApp
+          let is24hExpired = platform === 'whatsapp' && windowStatus.isExpired
+          if (platform === 'whatsapp' && lastIncomingMs === null) {
+            const { data: latestIncoming } = await supabaseAdmin
+              .from('messages')
+              .select('timestamp, created_at')
+              .eq('conversation_id', conv.id)
+              .eq('org_id', orgId)
+              .eq('direction', 'incoming')
+              .order('timestamp', { ascending: false })
+              .limit(1)
+              .maybeSingle()
+
+            if (latestIncoming) {
+              const fallbackMs = parseWindowTimestampMs(latestIncoming.timestamp || latestIncoming.created_at)
+              is24hExpired = getWhatsAppWindowStatus(fallbackMs, nowTime).isExpired
+            }
+          }
+
+          if (is24hExpired) {
+            results.push({
+              conversation_id: conv.id,
+              phone_number: conv.phone_number,
+              name: conv.name,
+              status: 'skipped_24h_expired',
+              error: '24-hour messaging window has expired'
+            })
+            return
+          }
 
           try {
             const replyRes = await fetch(replyApiUrl, {
@@ -88,6 +114,14 @@ export async function POST(req: NextRequest) {
                 phone_number: conv.phone_number,
                 name: conv.name,
                 status: 'sent'
+              })
+            } else if (replyData.code === 'WINDOW_24H_EXPIRED') {
+              results.push({
+                conversation_id: conv.id,
+                phone_number: conv.phone_number,
+                name: conv.name,
+                status: 'skipped_24h_expired',
+                error: replyData.error || '24-hour messaging window has expired'
               })
             } else {
               results.push({

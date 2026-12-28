@@ -15,6 +15,7 @@ import ProductPickerModal from '@/components/chat/ProductPickerModal'
 import { CannedReplyItem } from '@/components/chat/CannedRepliesModal'
 import ForwardMessageModal, { ForwardMessageData } from './ForwardMessageModal'
 import { formatLeadSerialNumber } from '@/lib/leadUtils'
+import { getEffectiveLastIncomingMs, getWhatsAppWindowStatus } from '@/lib/whatsappWindow'
 
 function formatMessageDateSeparator(dateString: string): string {
   const date = new Date(dateString)
@@ -289,8 +290,30 @@ export default function ChatWindow({ conversation, onAIToggle, onBack, onViewLea
     }
   }
 
+  // Live clock for accurate 24-hour messaging window countdown & auto-lock
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  useEffect(() => {
+    setNowMs(Date.now())
+    const syncNow = () => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      setNowMs(Date.now())
+    }
+    const timer = setInterval(syncNow, 30_000)
+    window.addEventListener('focus', syncNow)
+    document.addEventListener('visibilitychange', syncNow)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('focus', syncNow)
+      document.removeEventListener('visibilitychange', syncNow)
+    }
+  }, [conversation?.id])
+
   // Audio Recording Functions
   const startRecording = async () => {
+    if (is24hExpired) {
+      setShowTemplateModal(true)
+      return
+    }
     try {
       if (!mediaRecorderRef.current) {
         const MicRecorder = (await import('mic-recorder-to-mp3')).default
@@ -310,8 +333,24 @@ export default function ChatWindow({ conversation, onAIToggle, onBack, onViewLea
     }
   }
 
-  // 24-hour window check disabled — always allow messaging
-  const is24hExpired = false
+  // Compute exact 24-hour messaging window status (WhatsApp only; Instagram has no WA templates)
+  const isInstagramConv = (conversation?.platform || 'whatsapp').toLowerCase() === 'instagram'
+  const effectiveLastIncomingMs = getEffectiveLastIncomingMs(
+    conversation?.last_incoming_message_at,
+    messages,
+    conversation?.id
+  )
+  const windowStatus = getWhatsAppWindowStatus(effectiveLastIncomingMs, nowMs)
+  const isCheckingWindow = !isInstagramConv && effectiveLastIncomingMs === null && loading
+  const is24hExpired = !isInstagramConv && !isCheckingWindow && windowStatus.isExpired
+
+  // Close composer popovers automatically if the 24h window expires while chat is open
+  useEffect(() => {
+    if (is24hExpired) {
+      setShowAttachmentMenu(false)
+      setShowCannedMenu(false)
+    }
+  }, [is24hExpired])
 
   const stopRecording = () => {
     if (mediaRecorderRef.current && isRecording) {
@@ -365,6 +404,10 @@ export default function ChatWindow({ conversation, onAIToggle, onBack, onViewLea
 
   const handleSendAudio = async (blob: Blob) => {
     if (!conversation) return
+    if (is24hExpired) {
+      setShowTemplateModal(true)
+      return
+    }
     setUploading(true)
     try {
       const mediaUrl = await uploadMediaFile(blob, 'voicenote')
@@ -383,6 +426,10 @@ export default function ChatWindow({ conversation, onAIToggle, onBack, onViewLea
 
   const handleSend = async () => {
     if (!conversation) return
+    if (is24hExpired || isCheckingWindow) {
+      if (is24hExpired) setShowTemplateModal(true)
+      return
+    }
     
     let mediaUrl = null
     let mediaType = null
@@ -420,6 +467,11 @@ export default function ChatWindow({ conversation, onAIToggle, onBack, onViewLea
   const handleDocumentSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file || !conversation) return
+    if (is24hExpired) {
+      if (docInputRef.current) docInputRef.current.value = ''
+      setShowTemplateModal(true)
+      return
+    }
     setUploading(true)
     try {
       const mediaUrl = await uploadMediaFile(file)
@@ -441,6 +493,11 @@ export default function ChatWindow({ conversation, onAIToggle, onBack, onViewLea
   const handleVideoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file || !conversation) return
+    if (is24hExpired) {
+      if (videoInputRef.current) videoInputRef.current.value = ''
+      setShowTemplateModal(true)
+      return
+    }
     setUploading(true)
     try {
       const mediaUrl = await uploadMediaFile(file)
@@ -461,6 +518,10 @@ export default function ChatWindow({ conversation, onAIToggle, onBack, onViewLea
   // Send Location Handler
   const handleSendLocation = async (locData: { name: string; address: string; latitude: string; longitude: string }) => {
     if (!conversation) return
+    if (is24hExpired) {
+      setShowTemplateModal(true)
+      return
+    }
     await sendWithOptimism(
       `📍 ${locData.name}\n${locData.address}`,
       null,
@@ -495,6 +556,10 @@ export default function ChatWindow({ conversation, onAIToggle, onBack, onViewLea
   // Send Product Handler
   const handleSendProduct = async (product: Product, messageText: string) => {
     if (!conversation) return
+    if (is24hExpired) {
+      setShowTemplateModal(true)
+      throw new Error('24-hour messaging window has expired. Please send an approved template message.')
+    }
     const hasImage = Boolean(product.image_url)
     const success = await sendWithOptimism(
       messageText,
@@ -509,6 +574,11 @@ export default function ChatWindow({ conversation, onAIToggle, onBack, onViewLea
   // Select & Insert/Send Canned Reply
   const handleSelectCannedReply = async (item: CannedReplyItem) => {
     if (!conversation) return
+    if (is24hExpired) {
+      setShowCannedMenu(false)
+      setShowTemplateModal(true)
+      return
+    }
     setShowCannedMenu(false)
 
     const textContent = item.content || item.title || ''
@@ -1201,7 +1271,7 @@ export default function ChatWindow({ conversation, onAIToggle, onBack, onViewLea
       </div>
 
       {/* Image Preview */}
-      {imagePreview && (
+      {imagePreview && !is24hExpired && (
         <div className="px-5 py-3 border-t border-gray-150 dark:border-gray-800/80 bg-gray-50 dark:bg-gray-900/60 backdrop-blur-md">
           <div className="flex items-center gap-3">
             <div className="relative shrink-0 select-none">
@@ -1388,7 +1458,93 @@ export default function ChatWindow({ conversation, onAIToggle, onBack, onViewLea
           </div>
         )}
 
-        <div className="flex items-center gap-2 bg-white/80 dark:bg-gray-900/80 backdrop-blur-lg border border-gray-200/60 dark:border-gray-700/60 rounded-full p-2 shadow-[0_4px_20px_rgba(0,0,0,0.04)] dark:shadow-[0_4px_20px_rgba(0,0,0,0.2)] transition-all focus-within:ring-2 focus-within:ring-emerald-500/50 focus-within:bg-white dark:focus-within:bg-gray-900 focus-within:border-emerald-500/30 focus-within:shadow-[0_8px_30px_rgba(16,185,129,0.15)]">
+        {(() => {
+          if (isCheckingWindow) {
+            return (
+              <div className="flex items-center justify-center gap-2 p-3.5 bg-gray-50/90 dark:bg-gray-900/60 border border-gray-200/70 dark:border-gray-800 rounded-2xl text-xs font-medium text-gray-500 dark:text-gray-400">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-500" />
+                <span>Checking 24-hour messaging window...</span>
+              </div>
+            )
+          }
+
+          if (is24hExpired) {
+            const leadObj = Array.isArray((conversation as any)?.leads)
+              ? (conversation as any).leads[0]
+              : (conversation as any)?.leads || (conversation as any)?.lead || {}
+            const meta =
+              leadObj?.metadata && typeof leadObj.metadata === 'object'
+                ? leadObj.metadata
+                : (conversation as any)?.metadata && typeof (conversation as any).metadata === 'object'
+                ? (conversation as any).metadata
+                : {}
+            const src = String(leadObj?.source || meta?.source || (conversation as any)?.source || '').toLowerCase()
+            const isBulkImport = src.includes('bulk_import') || src.includes('bulk') || src.includes('import')
+            const isNeverReplied = !windowStatus.hasEverReceivedIncoming
+            const isNewBulkLead = isBulkImport && isNeverReplied
+
+            return (
+              <div className="flex flex-col sm:flex-row items-center justify-between p-4 bg-amber-50/90 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-900/60 rounded-2xl gap-3">
+                <div className="text-center sm:text-left">
+                  <span className="text-sm font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5 justify-center sm:justify-start">
+                    <Clock className="w-4 h-4 shrink-0" />
+                    <span>
+                      {isNewBulkLead
+                        ? 'Bulk Import Lead (Template Required)'
+                        : isNeverReplied
+                        ? '24-Hour Window Closed (Template Required)'
+                        : '24-Hour Messaging Window Expired'}
+                    </span>
+                  </span>
+                  <span className="text-xs font-medium text-amber-700/90 dark:text-amber-400/90 mt-0.5 block">
+                    {isNewBulkLead
+                      ? 'Meta WhatsApp policy requires an approved Template Message to initiate contact with newly imported bulk leads.'
+                      : isNeverReplied
+                      ? 'This contact has not replied yet. Send an approved Template Message to start the conversation.'
+                      : 'Freeform text messages are blocked by Meta. Send an approved Template Message to re-open the 24h window.'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowTemplateModal(true)}
+                  className="px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-emerald-500/20 shrink-0 transition-all cursor-pointer active:scale-95"
+                >
+                  <FileText className="w-4 h-4" />
+                  <span>Send Template</span>
+                </button>
+              </div>
+            )
+          }
+
+          return (
+            <>
+              {!isInstagramConv && windowStatus.isActive && (
+                <div className="flex justify-between items-center mb-2 px-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                    <span>24h Window Active</span>
+                  </span>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setShowTemplateModal(true)}
+                      className="text-[11px] font-bold text-emerald-500 hover:text-emerald-400 flex items-center gap-1 hover:underline cursor-pointer"
+                    >
+                      <FileText className="w-3 h-3" />
+                      <span>Send Template</span>
+                    </button>
+                    <span
+                      className={`text-[10px] font-bold ${
+                        windowStatus.isExpiringSoon ? 'text-red-500 animate-pulse' : 'text-gray-500 dark:text-gray-400'
+                      }`}
+                    >
+                      {windowStatus.formattedRemaining}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center gap-2 bg-white/80 dark:bg-gray-900/80 backdrop-blur-lg border border-gray-200/60 dark:border-gray-700/60 rounded-full p-2 shadow-[0_4px_20px_rgba(0,0,0,0.04)] dark:shadow-[0_4px_20px_rgba(0,0,0,0.2)] transition-all focus-within:ring-2 focus-within:ring-emerald-500/50 focus-within:bg-white dark:focus-within:bg-gray-900 focus-within:border-emerald-500/30 focus-within:shadow-[0_8px_30px_rgba(16,185,129,0.15)]">
                 
                 {/* Paperclip Attachment Menu Trigger (Matching Screenshot 1) */}
                 <button
@@ -1489,6 +1645,9 @@ export default function ChatWindow({ conversation, onAIToggle, onBack, onViewLea
                   </>
                 )}
               </div>
+            </>
+          )
+        })()}
       </div>
 
       {/* Template Picker Modal */}

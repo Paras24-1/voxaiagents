@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo } from 'react'
 import { X, Search, Send, Clock, Check, CheckSquare, Square, Share2, Sparkles, AlertCircle, Loader2 } from 'lucide-react'
 import { supabase } from '@/lib/supabaseClient'
+import { isWhatsApp24hEligible } from '@/lib/whatsappWindow'
 
 export interface ForwardMessageData {
   id: string
@@ -64,8 +65,15 @@ export default function ForwardMessageModal({ messageData, onClose }: ForwardMes
     }
   }
 
-  // 24h window check disabled — all conversations are always active
-  const is24hActive = (conv: ConvOption) => true
+  const [nowMs, setNowMs] = useState(() => Date.now())
+
+  useEffect(() => {
+    const tick = () => setNowMs(Date.now())
+    const timer = setInterval(tick, 30_000)
+    return () => clearInterval(timer)
+  }, [])
+
+  const is24hActive = (conv: ConvOption) => isWhatsApp24hEligible(conv, nowMs)
 
   const filteredConvs = useMemo(() => {
     if (!search.trim()) return conversations

@@ -14,6 +14,7 @@ import CreateLeadModal from '@/components/leads/CreateLeadModal'
 import AddToPhonebookModal from '@/components/bulk/AddToPhonebookModal'
 import { formatLeadSerialNumber } from '@/lib/leadUtils'
 import { canMarkConversationRead, isEmployeeOnlyReadOrg, parseUserShowAll } from '@/lib/constants'
+import { isWhatsApp24hEligible } from '@/lib/whatsappWindow'
 
 const STAGES: Stage[] = ['new', 'interested', 'booking', 'confirmed', 'cancelled', 'completed', 'followup', 'not_interested', 'call_done', 'low_budget', 'hot_customer', 'not_connected', 'joined', 'not_joined', 'contact_save', 'contact_not_save', 'unknown']
 
@@ -199,6 +200,21 @@ export default function ConversationList({ selectedId, onSelect, onDelete }: Pro
   }
 
   const { profile, org } = useOrg()
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  useEffect(() => {
+    const syncNow = () => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      setNowMs(Date.now())
+    }
+    const timer = setInterval(syncNow, 60_000)
+    window.addEventListener('focus', syncNow)
+    document.addEventListener('visibilitychange', syncNow)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('focus', syncNow)
+      document.removeEventListener('visibilitychange', syncNow)
+    }
+  }, [])
   const isAdmin = profile?.role === 'admin' || profile?.role === 'owner'
   const isOsmo = !!(profile?.email?.toLowerCase() === 'paanifilter9@gmail.com' || org?.name?.toLowerCase().includes('osmo') || org?.slug?.toLowerCase().includes('osmo'))
   const isOsmoRo2 = Boolean(
@@ -472,14 +488,14 @@ export default function ConversationList({ selectedId, onSelect, onDelete }: Pro
               onClick={() => {
                 const newSet = new Set<string>()
                 conversations.forEach(c => {
-                  newSet.add(c.id)
+                  if (isWhatsApp24hEligible(c, nowMs)) newSet.add(c.id)
                 })
                 setSelectedConvIds(newSet)
               }}
               className="text-[10px] font-extrabold px-2 py-1 rounded-lg bg-emerald-500 text-white shadow-xs whitespace-nowrap hover:bg-emerald-600 transition-colors flex items-center gap-1"
             >
-              <CheckSquare className="w-3 h-3" />
-              Select All
+              <Clock className="w-3 h-3" />
+              Select 24h Active
             </button>
             <button
               onClick={() => {
@@ -710,6 +726,7 @@ export default function ConversationList({ selectedId, onSelect, onDelete }: Pro
                   isChecked={selectedConvIds.has(conv.id)}
                   onToggleCheck={() => toggleSelectConv(conv.id)}
                   keepUnreadBadge={isEmployeeOnlyReadOrg(org?.id) && isAdmin}
+                  nowMs={nowMs}
                 />
               ))}
             {loadingMore && (
@@ -922,6 +939,7 @@ const ConversationItem = React.memo(function ConversationItem({
   isChecked,
   onToggleCheck,
   keepUnreadBadge,
+  nowMs,
 }: {
   conversation: Conversation
   isSelected: boolean
@@ -937,6 +955,7 @@ const ConversationItem = React.memo(function ConversationItem({
   isChecked?: boolean
   onToggleCheck?: () => void
   keepUnreadBadge?: boolean
+  nowMs: number
 }) {
   const initials = (conv.name || conv.phone_number || 'U')
     .split(' ').map((n) => n[0]).join('').toUpperCase().slice(0, 2)
@@ -1071,6 +1090,12 @@ const ConversationItem = React.memo(function ConversationItem({
             </span>
           )}
 
+          {isWhatsApp24hEligible(conv, nowMs) && (
+            <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded-md uppercase tracking-wider flex items-center gap-1 bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-200/50 shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+              24h
+            </span>
+          )}
         </div>
       </div>
 
@@ -1412,11 +1437,9 @@ function BulkBroadcastModal({
   const fileInputRef = useRef<HTMLInputElement>(null)
   const { profile } = useOrg()
 
-  // All WhatsApp conversations are eligible (24h window removed)
-  const eligibleConvs = selectedConvs.filter(c => {
-    if (c.platform === 'instagram') return false
-    return true
-  })
+  // Partition conversations into 24h eligible WhatsApp vs expired/ineligible
+  const now = Date.now()
+  const eligibleConvs = selectedConvs.filter(c => isWhatsApp24hEligible(c, now))
 
   const expiredConvs = selectedConvs.filter(c => !eligibleConvs.some(e => e.id === c.id))
 
@@ -1441,7 +1464,7 @@ function BulkBroadcastModal({
     }
 
     if (eligibleConvs.length === 0) {
-      setError('No eligible chats selected for broadcast.')
+      setError('None of the selected chats have an active 24-hour window.')
       return
     }
 
@@ -1526,11 +1549,11 @@ function BulkBroadcastModal({
               <div>
                 <h4 className="text-base font-extrabold text-gray-900 dark:text-white">Broadcast Dispatched!</h4>
                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                  Sent to <strong className="text-emerald-600 dark:text-emerald-400">{resultSummary.sentCount}</strong> chats.
+                  Sent to <strong className="text-emerald-600 dark:text-emerald-400">{resultSummary.sentCount}</strong> active 24h chats.
                 </p>
                 {resultSummary.skippedCount > 0 && (
                   <p className="text-xs text-amber-600 dark:text-amber-400 mt-0.5">
-                    {resultSummary.skippedCount} chat(s) skipped.
+                    {resultSummary.skippedCount} chat(s) skipped (24-hour window expired).
                   </p>
                 )}
                 {resultSummary.errorCount > 0 && (
@@ -1565,15 +1588,13 @@ function BulkBroadcastModal({
                 </div>
                 <div className="flex gap-2">
                   <div className="flex-1 p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200/60 dark:border-emerald-800/60">
-                    <p className="text-[10px] font-extrabold uppercase text-emerald-700 dark:text-emerald-300">🟢 Eligible</p>
+                    <p className="text-[10px] font-extrabold uppercase text-emerald-700 dark:text-emerald-300">🟢 24h Window Active</p>
                     <p className="text-lg font-black text-emerald-900 dark:text-emerald-100">{eligibleConvs.length} chats</p>
                   </div>
-                  {expiredConvs.length > 0 && (
                   <div className="flex-1 p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200/60 dark:border-amber-800/60">
-                    <p className="text-[10px] font-extrabold uppercase text-amber-700 dark:text-amber-300">⚠️ Skipped (Instagram)</p>
+                    <p className="text-[10px] font-extrabold uppercase text-amber-700 dark:text-amber-300">🔴 24h Expired (Skipped)</p>
                     <p className="text-lg font-black text-amber-900 dark:text-amber-100">{expiredConvs.length} chats</p>
                   </div>
-                  )}
                 </div>
               </div>
 

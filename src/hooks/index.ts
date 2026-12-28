@@ -546,7 +546,19 @@ export function useMessages(conversationId: string | null) {
           }
 
           if (hasNewIncoming) {
-            window.dispatchEvent(new CustomEvent('update-conversation', { detail: { id: conversationId, unread_count: 0 } }))
+            const latestIncomingTs = nextList
+              .filter(m => m.direction === 'incoming')
+              .reduce<string | undefined>((acc, m) => {
+                if (!acc) return m.timestamp
+                return new Date(m.timestamp).getTime() > new Date(acc).getTime() ? m.timestamp : acc
+              }, undefined)
+            window.dispatchEvent(new CustomEvent('update-conversation', {
+              detail: {
+                id: conversationId,
+                unread_count: 0,
+                ...(latestIncomingTs ? { last_incoming_message_at: latestIncomingTs } : {}),
+              }
+            }))
           }
 
           return nextList
@@ -706,6 +718,8 @@ export function useSendMessage() {
           console.error('[sendMessage API error]:', data.error)
           if (extraOptions?.type === 'template') {
             alert(`Meta Error: ${data.error || 'Failed to send template message'}`)
+          } else if (data.code === 'WINDOW_24H_EXPIRED') {
+            alert(data.error || '24-hour messaging window has expired. Please send an approved template message.')
           }
         }
         return null

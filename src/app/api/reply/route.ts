@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin, getOrgId } from '@/lib/supabase'
+import { getWhatsAppWindowStatus, parseWindowTimestampMs } from '@/lib/whatsappWindow'
 
 export async function POST(req: NextRequest) {
   try {
@@ -64,8 +65,55 @@ export async function POST(req: NextRequest) {
     const platform = conv?.platform || 'whatsapp'
     const providerPhoneId = conv?.provider_phone_id
     
-    // 24-hour messaging window check disabled — always allow replies
-    let is24hExpired = false
+    // Calculate 24-hour messaging window status accurately
+    let effectiveLastIncomingMs = parseWindowTimestampMs(conv?.last_incoming_message_at)
+    let resolvedLastIncomingIso: string | null = conv?.last_incoming_message_at || null
+
+    // If conversation row is missing last_incoming_message_at, check messages table
+    // so valid active chats are never falsely blocked
+    if (effectiveLastIncomingMs === null && platform === 'whatsapp' && !isTemplate) {
+      const { data: latestIncoming } = await supabaseAdmin
+        .from('messages')
+        .select('timestamp, created_at')
+        .eq('conversation_id', conversation_id)
+        .eq('org_id', orgId)
+        .eq('direction', 'incoming')
+        .order('timestamp', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+
+      if (latestIncoming) {
+        const fallbackTs = latestIncoming.timestamp || latestIncoming.created_at
+        const parsedMs = parseWindowTimestampMs(fallbackTs)
+        if (parsedMs !== null) {
+          effectiveLastIncomingMs = parsedMs
+          resolvedLastIncomingIso = new Date(parsedMs).toISOString()
+          // Best-effort backfill so future checks stay single-query
+          supabaseAdmin
+            .from('conversations')
+            .update({ last_incoming_message_at: resolvedLastIncomingIso })
+            .eq('id', conversation_id)
+            .eq('org_id', orgId)
+            .then(() => {}, () => {})
+        }
+      }
+    }
+
+    const windowStatus = getWhatsAppWindowStatus(effectiveLastIncomingMs)
+    const is24hExpired = windowStatus.isExpired
+
+    // Strictly enforce Meta 24-hour customer service window for non-template WhatsApp messages
+    if (platform === 'whatsapp' && !isTemplate && is24hExpired) {
+      return NextResponse.json(
+        {
+          error: windowStatus.hasEverReceivedIncoming
+            ? '24-hour messaging window has expired. Only approved template messages can be sent to re-open the conversation.'
+            : '24-hour messaging window is closed because this contact has not replied yet. Please send an approved template message first.',
+          code: 'WINDOW_24H_EXPIRED',
+        },
+        { status: 400 }
+      )
+    }
 
     const isAudioMsg = media_type?.startsWith('audio') || media_type?.includes('audio') || media_url?.endsWith('.mp3') || media_url?.endsWith('.webm') || media_url?.endsWith('.ogg')
     const finalMediaType = isAudioMsg ? 'audio/mpeg' : (media_type || null)
@@ -266,7 +314,7 @@ export async function POST(req: NextRequest) {
       timestamp,
       platform,
       is_24h_expired: is24hExpired,
-      last_incoming_message_at: conv?.last_incoming_message_at || null
+      last_incoming_message_at: resolvedLastIncomingIso
     }
 
     let targetUrl = primaryWebhookUrl || fallbackWebhookUrl
