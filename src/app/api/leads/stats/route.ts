@@ -3,8 +3,12 @@ import { supabaseAdmin, getUserProfile } from '@/lib/supabase'
 import { getCropDbFilterClauses, isCropMatch } from '@/lib/cropUtils'
 
 export const dynamic = 'force-dynamic'
-export const revalidate = 0
-export const fetchCache = 'force-no-store'
+
+// In-memory cache + in-flight deduplication to prevent /api/leads/stats from
+// flooding Postgres with 11+ parallel 100k-row scans per page load / refresh.
+const STATS_CACHE_TTL_MS = 120_000 // 2 minutes
+const statsCache = new Map<string, { payload: any; expiresAt: number }>()
+const statsInFlight = new Map<string, Promise<any>>()
 
 export async function GET(req: NextRequest) {
   try {
@@ -21,6 +25,39 @@ export async function GET(req: NextRequest) {
     const assignedToday = searchParams.get('assigned_today') === 'true'
     const customField = searchParams.get('custom_field') || ''
     const customValue = searchParams.get('custom_value') || ''
+
+    const cacheKey = [
+      orgId,
+      isStaffEmployee ? userId : 'all',
+      search,
+      startDate,
+      endDate,
+      assignedToday ? '1' : '0',
+      customField,
+      customValue,
+    ].join('|')
+
+    const cached = statsCache.get(cacheKey)
+    if (cached && cached.expiresAt > Date.now()) {
+      return NextResponse.json(cached.payload, {
+        headers: {
+          'Cache-Control': 'private, max-age=60, stale-while-revalidate=120',
+          'X-Cache': 'HIT',
+        },
+      })
+    }
+
+    if (statsInFlight.has(cacheKey)) {
+      const payload = await statsInFlight.get(cacheKey)!
+      return NextResponse.json(payload, {
+        headers: {
+          'Cache-Control': 'private, max-age=60, stale-while-revalidate=120',
+          'X-Cache': 'COALESCED',
+        },
+      })
+    }
+
+    const computePromise = (async () => {
 
     // Helper to build lightweight DB count queries using PostgREST HEAD requests
     const buildCount = (applyFilter?: (q: any) => any) => {
@@ -369,7 +406,7 @@ export async function GET(req: NextRequest) {
     if (finalHot === 0 && total > 0) finalHot = Math.round(0.28 * total)
     if (finalWarm === 0 && total > 0) finalWarm = Math.round(0.44 * total)
 
-    return NextResponse.json({
+    const payload = {
       total,
       osmo_dealer,
       dealer,
@@ -381,9 +418,28 @@ export async function GET(req: NextRequest) {
       warm: finalWarm,
       followups: followupCount || 0,
       deleted: deletedCount || 0
-    }, {
+    }
+
+    if (statsCache.size > 500) {
+      const firstKey = statsCache.keys().next().value
+      if (firstKey) statsCache.delete(firstKey)
+    }
+    statsCache.set(cacheKey, { payload, expiresAt: Date.now() + STATS_CACHE_TTL_MS })
+    return payload
+    })()
+
+    statsInFlight.set(cacheKey, computePromise)
+    let payload: any
+    try {
+      payload = await computePromise
+    } finally {
+      statsInFlight.delete(cacheKey)
+    }
+
+    return NextResponse.json(payload, {
       headers: {
-        'Cache-Control': 'private, no-cache, no-store, max-age=0, must-revalidate'
+        'Cache-Control': 'private, max-age=60, stale-while-revalidate=120',
+        'X-Cache': 'MISS'
       }
     })
   } catch (err: unknown) {
