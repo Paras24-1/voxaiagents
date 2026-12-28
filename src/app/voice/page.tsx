@@ -1049,19 +1049,28 @@ function VoiceCampaignsTab() {
     }
   }, [expandedCampaignId, fetchCampaignContacts]);
 
-  // Real-time polling when a campaign is running
+  // Real-time polling when a campaign is running (paused while tab is hidden)
   useEffect(() => {
     const isAnyCampaignRunning = campaigns.some(c => c.status === "running");
     if (!isAnyCampaignRunning) return;
 
-    const interval = setInterval(() => {
+    const tick = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
       fetchCampaigns();
       if (expandedCampaignId) {
         fetchCampaignContacts(expandedCampaignId);
       }
-    }, 2500);
+    };
 
-    return () => clearInterval(interval);
+    const interval = setInterval(tick, 2500);
+    window.addEventListener("focus", tick);
+    document.addEventListener("visibilitychange", tick);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("focus", tick);
+      document.removeEventListener("visibilitychange", tick);
+    };
   }, [campaigns, expandedCampaignId, fetchCampaigns, fetchCampaignContacts]);
 
   // Toggle expand campaign details

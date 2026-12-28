@@ -106,7 +106,7 @@ export default function Sidebar() {
       fetchUnread()
     }
 
-    const interval = setInterval(handleRefresh, 30000)
+    const interval = setInterval(handleRefresh, 60000)
     window.addEventListener('focus', handleRefresh)
     document.addEventListener('visibilitychange', handleRefresh)
     window.addEventListener('update-conversation', handleRefresh)

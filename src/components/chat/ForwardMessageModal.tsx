@@ -50,7 +50,7 @@ export default function ForwardMessageModal({ messageData, onClose }: ForwardMes
         const rawConvs = data.conversations || data || []
         const mapped: ConvOption[] = rawConvs.map((c: any) => ({
           id: c.id,
-          name: c.name || c.leads?.name || c.leads?.[0]?.name || c.phone_number,
+          name: c.name || c.lead?.name || c.leads?.name || c.leads?.[0]?.name || c.phone_number,
           phone_number: c.phone_number,
           last_incoming_message_at: c.last_incoming_message_at,
           platform: c.platform || 'whatsapp'

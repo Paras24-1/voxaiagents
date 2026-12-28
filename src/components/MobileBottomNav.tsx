@@ -57,8 +57,23 @@ export default function MobileBottomNav() {
       }
     }
     fetchUnread()
-    const interval = setInterval(fetchUnread, 30000)
-    return () => clearInterval(interval)
+
+    const handleRefresh = () => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      fetchUnread()
+    }
+
+    const interval = setInterval(handleRefresh, 60000)
+    window.addEventListener('focus', handleRefresh)
+    document.addEventListener('visibilitychange', handleRefresh)
+    window.addEventListener('update-conversation', handleRefresh)
+
+    return () => {
+      clearInterval(interval)
+      window.removeEventListener('focus', handleRefresh)
+      document.removeEventListener('visibilitychange', handleRefresh)
+      window.removeEventListener('update-conversation', handleRefresh)
+    }
   }, [profile?.org_id])
 
   // Don't render if user not logged in or on auth pages, or if pathname is not yet resolved

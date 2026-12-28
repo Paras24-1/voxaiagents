@@ -143,9 +143,10 @@ export async function GET(req: NextRequest) {
     const allConvs: any[] = (convs as any[]) || []
 
     let enrichedData = allConvs.map((conv: any) => {
-      const leadObj = Array.isArray(conv.leads) ? conv.leads[0] : conv.leads
+      const { leads: rawLeads, ...rest } = conv
+      const leadObj = Array.isArray(rawLeads) ? rawLeads[0] : rawLeads
       return {
-        ...conv,
+        ...rest,
         lead: leadObj || null
       }
     })

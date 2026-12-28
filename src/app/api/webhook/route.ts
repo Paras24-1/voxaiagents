@@ -14,7 +14,7 @@ const orgLookupCache = new Map<string, CacheEntry<string | null>>()
 const orgSettingsCache = new Map<string, CacheEntry<any>>()
 const employeesCache = new Map<string, CacheEntry<string[]>>()
 
-const CACHE_TTL_MS = 120_000 // 2 minutes
+const CACHE_TTL_MS = 600_000 // 10 minutes
 const SMB_ECHO_SILENCE_MS = 12 * 60 * 60 * 1000 // 12 hours human takeover silence after WhatsApp Business App echo
 
 function getCached<T>(map: Map<string, CacheEntry<T>>, key: string): T | undefined {
@@ -510,18 +510,28 @@ export async function POST(req: NextRequest) {
       .maybeSingle()
 
     if (!existing && platform !== 'instagram') {
-      const last10 = phone_number.replace(/\D/g, '').slice(-10)
+      const digitsOnly = phone_number.replace(/\D/g, '')
+      const last10 = digitsOnly.slice(-10)
       if (last10.length === 10) {
-        const { data: fuzzyMatches } = await supabaseAdmin
+        const candidates = Array.from(new Set([
+          last10,
+          `+${last10}`,
+          `91${last10}`,
+          `+91${last10}`,
+          digitsOnly,
+          `+${digitsOnly}`,
+        ].filter(c => c && c !== phone_number)))
+
+        const { data: exactVariants } = await supabaseAdmin
           .from('conversations')
           .select('id, phone_number, assigned_to, unread_count, is_blocked, ai_mode')
           .eq('org_id', orgId)
           .neq('platform', 'instagram')
-          .ilike('phone_number', `%${last10}`)
+          .in('phone_number', candidates)
           .order('updated_at', { ascending: false })
           .limit(1)
-        if (fuzzyMatches && fuzzyMatches.length > 0) {
-          existing = fuzzyMatches[0]
+        if (exactVariants && exactVariants.length > 0) {
+          existing = exactVariants[0]
         }
       }
     }
@@ -868,33 +878,9 @@ export async function POST(req: NextRequest) {
 
         await supabaseAdmin
           .from('workflow_instances')
-          .update({ status: 'paused', updated_at: new Date().toISOString() })
-          .eq('phone_number', cleanPhone)
+          .update({ status: 'paused' })
+          .eq('contact_phone', cleanPhone)
           .in('status', ['pending', 'active'])
-
-        // Fallback: Pause in organization_settings metadata
-        const { data: settings } = await supabaseAdmin
-          .from('organization_settings')
-          .select('metadata')
-          .eq('org_id', orgId)
-          .maybeSingle()
-
-        if (settings?.metadata?.workflow_instances) {
-          const insts: any[] = settings.metadata.workflow_instances
-          let updated = false
-          insts.forEach((inst: any) => {
-            if (inst.phone_number === cleanPhone && (inst.status === 'pending' || inst.status === 'active')) {
-              inst.status = 'paused'
-              updated = true
-            }
-          })
-          if (updated) {
-            await supabaseAdmin
-              .from('organization_settings')
-              .update({ metadata: { ...settings.metadata, workflow_instances: insts } })
-              .eq('org_id', orgId)
-          }
-        }
       } catch (stopDripErr) {
         console.warn('[webhook] Error pausing active workflows on reply:', stopDripErr)
       }

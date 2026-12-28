@@ -136,17 +136,46 @@ function ScraperContent() {
   }, [])
 
   // Poll jobs: fast 4s interval when a job is active/running, 30s when idle
+  // Use a ref so updating `jobs` state never retriggers an infinite fetch loop
+  const hasActiveJobRef = useRef(false)
+  useEffect(() => {
+    hasActiveJobRef.current = jobs.some(j => j.status === 'scraping' || j.status === 'pending')
+  }, [jobs])
+
   useEffect(() => {
     fetchJobs()
-    const hasActiveJob = jobs.some(j => j.status === 'scraping' || j.status === 'pending')
-    const pollInterval = hasActiveJob ? 4000 : 30000
 
-    const activeInterval = setInterval(() => {
-      fetchJobs()
-    }, pollInterval)
+    let timeoutId: ReturnType<typeof setTimeout> | null = null
+    let cancelled = false
 
-    return () => clearInterval(activeInterval)
-  }, [fetchJobs, jobs])
+    const scheduleNext = () => {
+      if (cancelled) return
+      const delay = hasActiveJobRef.current ? 4000 : 30000
+      timeoutId = setTimeout(async () => {
+        if (typeof document !== 'undefined' && !document.hidden) {
+          await fetchJobs()
+        }
+        scheduleNext()
+      }, delay)
+    }
+
+    const handleVisibility = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        fetchJobs()
+      }
+    }
+
+    scheduleNext()
+    window.addEventListener('focus', handleVisibility)
+    document.addEventListener('visibilitychange', handleVisibility)
+
+    return () => {
+      cancelled = true
+      if (timeoutId) clearTimeout(timeoutId)
+      window.removeEventListener('focus', handleVisibility)
+      document.removeEventListener('visibilitychange', handleVisibility)
+    }
+  }, [fetchJobs])
 
   // Fetch leads for a job (supports silent background update to prevent flickering)
   const fetchLeads = useCallback(async (jobId: string, isSilent = false) => {
