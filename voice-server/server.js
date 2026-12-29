@@ -1171,10 +1171,12 @@ app.all('/api/plivo/events', async (req, res) => {
     params.recording_url ||
     params.record_url ||
     '';
-  const duration = Number(params.Duration || params.BillDuration || params.DialHangupDuration || 0);
+  const duration = Number(params.Duration || params.BillDuration || params.DialHangupDuration || params.DialBLegDuration || params.DialDuration || 0);
+  const dialDuration = Number(params.DialBLegDuration || params.DialCallDuration || params.DialHangupDuration || params.DialDuration || 0);
+  const isDialEnded = params.action === 'dial-ended';
   const hangupCause = params.DialStatus || params.DialHangupCause || params.HangupCauseName || params.HangupCause || params.CallStatus || '';
 
-  console.log(`[Plivo Event] action=${params.action || ''}, CallUUID=${callUuid}, contactId=${contactId}, duration=${duration}, cause=${hangupCause}, recordingUrl=${recordingUrl || 'none'}`);
+  console.log(`[Plivo Event] action=${params.action || ''}, CallUUID=${callUuid}, contactId=${contactId}, duration=${duration}, dialDuration=${dialDuration}, cause=${hangupCause}, recordingUrl=${recordingUrl || 'none'}`);
 
   if (recordingUrl && callUuid) {
     pendingCallRecordings.set(callUuid, recordingUrl);
@@ -1184,14 +1186,43 @@ app.all('/api/plivo/events', async (req, res) => {
     try {
       const { data: callLog } = await supabase
         .from('call_logs')
-        .select('id, duration_seconds, recording_url')
+        .select('id, duration_seconds, recording_url, lead_details')
         .eq('call_sid', callUuid)
         .maybeSingle();
 
       if (callLog) {
         const updatePayload = {};
-        if (duration > (callLog.duration_seconds || 0)) {
-          updatePayload.duration_seconds = duration;
+        const prevDetails = (callLog.lead_details && typeof callLog.lead_details === 'object') ? callLog.lead_details : {};
+        const prevAi = Number(prevDetails.ai_duration_seconds || callLog.duration_seconds || 0);
+        const prevHuman = Number(prevDetails.human_duration_seconds || 0);
+
+        if (isDialEnded) {
+          const humanLeg = dialDuration > 0 ? dialDuration : duration;
+          const nextHuman = Math.max(prevHuman, humanLeg);
+          const combined = prevAi + nextHuman;
+          updatePayload.lead_details = {
+            ...prevDetails,
+            ai_duration_seconds: prevAi,
+            human_duration_seconds: nextHuman,
+            raw_total_duration_seconds: combined,
+            human_transfer_attempted: true
+          };
+          if (combined > (callLog.duration_seconds || 0)) {
+            updatePayload.duration_seconds = combined;
+          }
+        } else if (duration > 0) {
+          const nextTotal = Math.max(duration, prevAi + prevHuman);
+          if (prevHuman === 0 && duration > prevAi) {
+            updatePayload.lead_details = {
+              ...prevDetails,
+              ai_duration_seconds: duration,
+              human_duration_seconds: 0,
+              raw_total_duration_seconds: duration
+            };
+          }
+          if (nextTotal > (callLog.duration_seconds || 0)) {
+            updatePayload.duration_seconds = nextTotal;
+          }
         }
         if (recordingUrl && !callLog.recording_url) {
           updatePayload.recording_url = recordingUrl;
@@ -1565,21 +1596,46 @@ app.all('/api/vobiz/events', async (req, res) => {
 
         const recordingUrl = params.RecordUrl || params.RecordURL || params.recording_url || params.RecordingUrl || params.RecordingURL || params.recordingUrl || params.record_url || params.recordUrl || req.query.RecordUrl || req.query.RecordURL || req.query.RecordingUrl || req.query.RecordingURL || req.query.recordingUrl || req.query.record_url || req.query.recordUrl || '';
 
-        // If we have new duration details, update them
+        // Combine AI leg + Human transfer leg accurately without double-padding (dashboard adds +15s buffer)
+        const prevDetails = (callLog.lead_details && typeof callLog.lead_details === 'object') ? callLog.lead_details : {};
+        const prevAi = Number(prevDetails.ai_duration_seconds || callLog.duration_seconds || 0);
+        const prevHuman = Number(prevDetails.human_duration_seconds || 0);
         let hasNewDuration = false;
         let newDuration = 0;
+        let nextLeadDetails = null;
+
         if (isDialEnded) {
-          newDuration = (callLog.duration_seconds || 0) + dialDuration;
+          const humanLeg = dialDuration > 0
+            ? dialDuration
+            : Number(params.DialBLegDuration || params.DialHangupDuration || params.DialDuration || 0);
+          const nextHuman = Math.max(prevHuman, humanLeg);
+          newDuration = prevAi + nextHuman;
+          nextLeadDetails = {
+            ...prevDetails,
+            ai_duration_seconds: prevAi,
+            human_duration_seconds: nextHuman,
+            raw_total_duration_seconds: newDuration,
+            human_transfer_attempted: true
+          };
+          hasNewDuration = newDuration > (callLog.duration_seconds || 0);
         } else if (finalDuration > 0) {
-          newDuration = finalDuration + 10;
+          newDuration = Math.max(finalDuration, prevAi + prevHuman);
+          if (prevHuman === 0 && finalDuration > prevAi) {
+            nextLeadDetails = {
+              ...prevDetails,
+              ai_duration_seconds: finalDuration,
+              human_duration_seconds: 0,
+              raw_total_duration_seconds: finalDuration
+            };
+          }
+          hasNewDuration = newDuration > (callLog.duration_seconds || 0);
         }
 
-        if (newDuration > 0 && newDuration > (callLog.duration_seconds || 0)) {
-          hasNewDuration = true;
-        }
-
-        if (hasNewDuration || recordingUrl) {
+        if (hasNewDuration || recordingUrl || nextLeadDetails) {
           const updatePayload = {};
+          if (nextLeadDetails) {
+            updatePayload.lead_details = nextLeadDetails;
+          }
           if (recordingUrl) {
             updatePayload.recording_url = recordingUrl;
             console.log(`[Vobiz Event] Found recording URL for call ${callLog.id}: ${recordingUrl}`);

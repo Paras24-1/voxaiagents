@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin, getOrgId, resolveVoiceOrgId } from '@/lib/supabase'
+import { getEffectiveCallDuration } from '@/lib/constants'
 
 export async function GET(req: NextRequest) {
   console.log('[API/Voice/Logs] GET request received');
@@ -29,8 +30,19 @@ export async function GET(req: NextRequest) {
       throw error
     }
 
-    console.log(`[API/Voice/Logs] Successfully fetched ${data?.length || 0} call logs for voiceOrgId: ${voiceOrgId}`);
-    return NextResponse.json(data || [])
+    const enriched = (data || []).map((log: any) => {
+      const dur = getEffectiveCallDuration(log.duration_seconds, log.lead_details)
+      return {
+        ...log,
+        raw_duration_seconds: dur.rawTotalSeconds,
+        ai_duration_seconds: dur.aiSeconds,
+        human_duration_seconds: dur.humanSeconds,
+        duration_seconds: dur.bufferedTotalSeconds,
+      }
+    })
+
+    console.log(`[API/Voice/Logs] Successfully fetched ${enriched.length} call logs for voiceOrgId: ${voiceOrgId}`);
+    return NextResponse.json(enriched)
   } catch (err: any) {
     const error = err?.message || err?.details || String(err) || 'Unknown error'
     return NextResponse.json({ error }, { status: 500 })

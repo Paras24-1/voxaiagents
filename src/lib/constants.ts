@@ -104,3 +104,25 @@ export function setUserAvatarShowAll(avatar: string | null | undefined, showAll:
   if (!showAll) return base || null
   return `${base}${SHOW_ALL_TOKEN}`
 }
+
+export const VOICE_RATE_PER_MINUTE = 3.5
+export const VOICE_DURATION_BUFFER_SECONDS = 15
+
+export function getEffectiveCallDuration(rawDurationSeconds?: number | null, leadDetails?: any): {
+  aiSeconds: number
+  humanSeconds: number
+  rawTotalSeconds: number
+  bufferedTotalSeconds: number
+} {
+  const aiFromMeta = Number(leadDetails?.ai_duration_seconds || 0)
+  const humanFromMeta = Number(leadDetails?.human_duration_seconds || 0)
+  const rawField = Math.max(0, Number(rawDurationSeconds || 0))
+
+  const aiSeconds = aiFromMeta > 0 ? aiFromMeta : rawField
+  const humanSeconds = Math.max(0, humanFromMeta)
+  const combinedFromMeta = aiFromMeta > 0 || humanFromMeta > 0 ? aiSeconds + humanSeconds : rawField
+  const rawTotalSeconds = Math.max(rawField, combinedFromMeta)
+  const bufferedTotalSeconds = rawTotalSeconds > 0 ? rawTotalSeconds + VOICE_DURATION_BUFFER_SECONDS : 0
+
+  return { aiSeconds, humanSeconds, rawTotalSeconds, bufferedTotalSeconds }
+}

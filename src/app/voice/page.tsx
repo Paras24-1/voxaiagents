@@ -51,6 +51,9 @@ interface CallLog {
   from_phone_number: string | null
   to_phone_number: string | null
   duration_seconds: number
+  raw_duration_seconds?: number
+  ai_duration_seconds?: number
+  human_duration_seconds?: number
   status: string
   cost: number
   created_at: string
@@ -72,6 +75,9 @@ interface WalletInfo {
 interface Stats {
   totalCalls: number
   totalMinutes: number
+  totalAiMinutes?: number
+  totalHumanMinutes?: number
+  bufferSecondsPerCall?: number
   minutesLimit: number
   avgDuration: number
   totalCost: number
@@ -555,6 +561,125 @@ function VoiceDashboardContent() {
   handleExportCSV
 }: VoiceOverviewTabProps) {
   const { org } = useOrg()
+  const [showTopUpModal, setShowTopUpModal] = useState(false)
+  const [topUpMinutes, setTopUpMinutes] = useState<number>(300)
+  const [topUpCustom, setTopUpCustom] = useState<string>('')
+  const [topUpLoading, setTopUpLoading] = useState(false)
+  const [topUpError, setTopUpError] = useState<string | null>(null)
+  const [topUpSuccess, setTopUpSuccess] = useState<string | null>(null)
+
+  const RATE_PER_MIN = stats?.wallet?.overage_rate || 3.5
+
+  const loadRazorpayScript = () =>
+    new Promise<boolean>((resolve) => {
+      if (typeof window === 'undefined') return resolve(false)
+      if ((window as any).Razorpay) return resolve(true)
+      const existing = document.getElementById('razorpay-checkout-js')
+      if (existing) {
+        existing.addEventListener('load', () => resolve(true), { once: true })
+        existing.addEventListener('error', () => resolve(false), { once: true })
+        return
+      }
+      const script = document.createElement('script')
+      script.id = 'razorpay-checkout-js'
+      script.src = 'https://checkout.razorpay.com/v1/checkout.js'
+      script.async = true
+      script.onload = () => resolve(true)
+      script.onerror = () => resolve(false)
+      document.body.appendChild(script)
+    })
+
+  const handleRazorpayTopUp = async () => {
+    const selectedMinutes = topUpCustom.trim() ? Number(topUpCustom) : topUpMinutes
+    if (!Number.isFinite(selectedMinutes) || selectedMinutes < 15) {
+      setTopUpError('Please enter at least 15 minutes (₹52.50).')
+      return
+    }
+    const amountRupees = Math.round(selectedMinutes * RATE_PER_MIN * 100) / 100
+    setTopUpError(null)
+    setTopUpSuccess(null)
+    setTopUpLoading(true)
+
+    try {
+      const sdkLoaded = await loadRazorpayScript()
+      if (!sdkLoaded) {
+        throw new Error('Could not load Razorpay Checkout. Please check your internet connection.')
+      }
+
+      const { data: { session } } = await supabase.auth.getSession()
+      const token = session?.access_token || ''
+      const orderRes = await fetch('/api/voice/topup/create-order', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`,
+        },
+        body: JSON.stringify({ minutes: selectedMinutes, amount: amountRupees }),
+      })
+      const orderData = await orderRes.json()
+      if (!orderRes.ok || !orderData.orderId) {
+        throw new Error(orderData.error || 'Failed to initiate payment order.')
+      }
+
+      const options = {
+        key: orderData.keyId,
+        amount: orderData.amount,
+        currency: orderData.currency || 'INR',
+        name: 'VoxAI Voice Credits',
+        description: `${orderData.minutes} Voice Calling Minutes`,
+        order_id: orderData.orderId,
+        prefill: {
+          name: org?.name || '',
+        },
+        theme: { color: '#10b981' },
+        handler: async (response: any) => {
+          try {
+            const verifyRes = await fetch('/api/voice/topup/verify', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token}`,
+              },
+              body: JSON.stringify({
+                razorpay_order_id: response.razorpay_order_id,
+                razorpay_payment_id: response.razorpay_payment_id,
+                razorpay_signature: response.razorpay_signature,
+              }),
+            })
+            const verifyData = await verifyRes.json()
+            if (!verifyRes.ok || !verifyData.success) {
+              throw new Error(verifyData.error || 'Payment verification failed.')
+            }
+            setTopUpSuccess(`Added ₹${verifyData.addedCredits} (~${verifyData.addedMinutes} mins) to your wallet!`)
+            await fetchDashboardData()
+            setTimeout(() => {
+              setShowTopUpModal(false)
+              setTopUpSuccess(null)
+            }, 1800)
+          } catch (err: any) {
+            setTopUpError(err?.message || 'Payment verification failed.')
+          } finally {
+            setTopUpLoading(false)
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            setTopUpLoading(false)
+          },
+        },
+      }
+
+      const rzp = new (window as any).Razorpay(options)
+      rzp.on('payment.failed', (resp: any) => {
+        setTopUpError(resp?.error?.description || 'Payment failed. Please try again.')
+        setTopUpLoading(false)
+      })
+      rzp.open()
+    } catch (err: any) {
+      setTopUpError(err?.message || 'Failed to start Razorpay checkout.')
+      setTopUpLoading(false)
+    }
+  }
 
   return (
     <div className="space-y-6">
@@ -612,6 +737,11 @@ function VoiceDashboardContent() {
               ) : (
                 <>of <span className="text-gray-700 dark:text-gray-300 font-black">{stats?.minutesLimit ?? 100}</span> free min limit</>
               )}
+              {stats && (stats.totalHumanMinutes || 0) > 0 && (
+                <span className="block text-[9px] text-gray-400/90 mt-0.5 normal-case font-semibold">
+                  AI: {stats.totalAiMinutes}m + Human: {stats.totalHumanMinutes}m (+15s/call)
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -653,8 +783,9 @@ function VoiceDashboardContent() {
               </span>
               <button
                 onClick={() => {
-                  const orgName = org?.name || 'My Organization';
-                  window.open(`https://wa.me/919831282280?text=Hello!%20I%20want%20to%20add%20credits%20to%20my%20Voice%20AI%20Wallet%20for%20organization%3A%20${encodeURIComponent(orgName)}`, '_blank');
+                  setTopUpError(null)
+                  setTopUpSuccess(null)
+                  setShowTopUpModal(true)
                 }}
                 className="px-2.5 py-1 text-[9px] font-extrabold bg-amber-500 hover:bg-amber-600 active:bg-amber-700 text-white rounded-md transition-all uppercase tracking-wider cursor-pointer"
               >
@@ -833,7 +964,12 @@ function VoiceDashboardContent() {
                             {log.agents?.name || 'Default Bot'}
                           </td>
                           <td className="px-5 py-3.5 font-semibold align-middle">
-                            {formatDuration(log.duration_seconds)}
+                            <div>{formatDuration(log.duration_seconds)}</div>
+                            {(log.human_duration_seconds || 0) > 0 && (
+                              <div className="text-[9px] font-bold text-amber-600 dark:text-amber-400 mt-0.5 whitespace-nowrap">
+                                AI: {log.ai_duration_seconds || 0}s + Human: {log.human_duration_seconds}s
+                              </div>
+                            )}
                           </td>
                           <td className="px-5 py-3.5 font-bold text-emerald-600 dark:text-emerald-400 align-middle">
                             {log.cost > 0 ? `₹${log.cost.toFixed(2)}` : '₹0.00'}
@@ -946,6 +1082,117 @@ function VoiceDashboardContent() {
                 className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-600 active:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md transition-colors"
               >
                 Close Transcript
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Razorpay Top Up Minutes Modal */}
+      {showTopUpModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+          <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+            <div className="p-5 border-b border-gray-100 dark:border-gray-800 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-amber-500/10 text-amber-500 flex items-center justify-center">
+                  <Coins className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-extrabold text-gray-900 dark:text-white">Top Up Voice Minutes</h3>
+                  <p className="text-[11px] text-gray-500">Instant wallet recharge via Razorpay · ₹{RATE_PER_MIN.toFixed(2)}/min</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => !topUpLoading && setShowTopUpModal(false)}
+                className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 dark:hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400 mb-2">Choose a Pack</p>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {[100, 300, 500, 1000].map((mins) => {
+                    const price = Math.round(mins * RATE_PER_MIN)
+                    const active = !topUpCustom.trim() && topUpMinutes === mins
+                    return (
+                      <button
+                        type="button"
+                        key={mins}
+                        onClick={() => {
+                          setTopUpCustom('')
+                          setTopUpMinutes(mins)
+                          setTopUpError(null)
+                        }}
+                        className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                          active
+                            ? 'border-emerald-500 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                            : 'border-gray-200 dark:border-gray-800 hover:border-gray-300 dark:hover:border-gray-700'
+                        }`}
+                      >
+                        <div className="text-sm font-extrabold">{mins.toLocaleString()} mins</div>
+                        <div className="text-xs font-bold text-gray-500 dark:text-gray-400 mt-0.5">₹{price.toLocaleString()}</div>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-400 mb-1.5">
+                  Or Enter Custom Minutes (min 15)
+                </label>
+                <input
+                  type="number"
+                  min={15}
+                  placeholder="e.g. 250"
+                  value={topUpCustom}
+                  onChange={(e) => {
+                    setTopUpCustom(e.target.value)
+                    setTopUpError(null)
+                  }}
+                  className="w-full px-3.5 py-2.5 text-sm rounded-xl bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+
+              <div className="p-3 rounded-xl bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 flex items-center justify-between text-xs">
+                <span className="text-gray-500 font-semibold">Total Payable</span>
+                <span className="text-base font-extrabold text-gray-900 dark:text-white">
+                  ₹{((topUpCustom.trim() ? Math.max(0, Number(topUpCustom) || 0) : topUpMinutes) * RATE_PER_MIN).toFixed(2)}
+                </span>
+              </div>
+
+              {topUpError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-600 dark:text-rose-400">
+                  {topUpError}
+                </div>
+              )}
+              {topUpSuccess && (
+                <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-700 dark:text-emerald-400 font-semibold">
+                  {topUpSuccess}
+                </div>
+              )}
+            </div>
+
+            <div className="p-4 border-t border-gray-100 dark:border-gray-800 flex items-center justify-end gap-2 bg-gray-50/50 dark:bg-gray-950/40">
+              <button
+                type="button"
+                disabled={topUpLoading}
+                onClick={() => setShowTopUpModal(false)}
+                className="px-4 py-2 text-xs font-bold text-gray-500 hover:text-gray-700 dark:hover:text-white rounded-xl cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={topUpLoading}
+                onClick={handleRazorpayTopUp}
+                className="px-5 py-2 text-xs font-extrabold bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl shadow-md transition-all cursor-pointer disabled:opacity-50"
+              >
+                {topUpLoading ? 'Processing...' : 'Pay with Razorpay'}
               </button>
             </div>
           </div>

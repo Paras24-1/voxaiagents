@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin, getOrgId, resolveVoiceOrgId } from '@/lib/supabase'
+import { getEffectiveCallDuration, VOICE_RATE_PER_MINUTE, VOICE_DURATION_BUFFER_SECONDS } from '@/lib/constants'
 
 export async function GET(req: NextRequest) {
   console.log('[API/Voice/Stats] GET request received');
@@ -51,30 +52,47 @@ export async function GET(req: NextRequest) {
 
     console.log(`[API/Voice/Stats] Exact total calls count: ${exactTotalCalls} for voiceOrgId: ${voiceOrgId}`)
 
-    // 2. Fetch all logs for duration and cost totals
+    // 2. Fetch all logs for duration and cost totals (AI + Human + 15s buffer per call)
     const { data: allBilling, error: billingError } = await supabaseAdmin
       .from('call_logs')
-      .select('duration_seconds, cost')
+      .select('duration_seconds, cost, lead_details')
       .eq('organization_id', voiceOrgId)
 
     if (billingError) throw billingError
 
     const billingArr = allBilling || []
-    const totalDurationSeconds = billingArr.reduce((sum, l) => sum + (l.duration_seconds || 0), 0)
+    let totalDurationSeconds = 0
+    let totalAiSeconds = 0
+    let totalHumanSeconds = 0
+    let answeredCount = 0
+
+    for (const l of billingArr) {
+      const dur = getEffectiveCallDuration(l.duration_seconds, l.lead_details)
+      totalDurationSeconds += dur.bufferedTotalSeconds
+      totalAiSeconds += dur.aiSeconds
+      totalHumanSeconds += dur.humanSeconds
+      if (dur.rawTotalSeconds > 0) answeredCount++
+    }
+
     const totalMinutes = totalDurationSeconds / 60
-    const avgDuration = billingArr.length > 0 ? Math.round(totalDurationSeconds / billingArr.length) : 0
+    const avgDuration = answeredCount > 0
+      ? Math.round(totalDurationSeconds / answeredCount)
+      : (billingArr.length > 0 ? Math.round(totalDurationSeconds / billingArr.length) : 0)
 
     // Wallet calculations: 100 free calling minutes, overage at ₹3.5/min
     const freeMinutesLimit = 100
     const freeMinutesUsed = Math.min(totalMinutes, freeMinutesLimit)
     const overageMinutes = Math.max(0, totalMinutes - freeMinutesLimit)
-    const overageRate = 3.5
+    const overageRate = VOICE_RATE_PER_MINUTE
     const creditsConsumed = overageMinutes * overageRate
     const remainingBalance = voiceWalletCredits - creditsConsumed
 
     return NextResponse.json({
       totalCalls: exactTotalCalls || 0,
       totalMinutes: Number(totalMinutes.toFixed(2)),
+      totalAiMinutes: Number((totalAiSeconds / 60).toFixed(2)),
+      totalHumanMinutes: Number((totalHumanSeconds / 60).toFixed(2)),
+      bufferSecondsPerCall: VOICE_DURATION_BUFFER_SECONDS,
       minutesLimit: freeMinutesLimit,
       avgDuration,
       totalCost: Number(creditsConsumed.toFixed(2)),

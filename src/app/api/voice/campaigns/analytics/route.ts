@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin, getOrgId, resolveVoiceOrgId } from '@/lib/supabase'
 import { cookies } from 'next/headers'
+import { getEffectiveCallDuration } from '@/lib/constants'
 
 function cleanPhone(p: string | null | undefined): string {
   if (!p) return ''
@@ -94,8 +95,10 @@ export async function GET(req: NextRequest) {
           })
 
           const recording = matchedLog?.recording_url || null
-          const isAnswered = contact.status === 'completed' || (contact.duration_seconds || 0) > 0 || (matchedLog?.duration_seconds || 0) > 0
-          const durationSec = contact.duration_seconds || matchedLog?.duration_seconds || 0
+          const rawDurationSec = contact.duration_seconds || matchedLog?.duration_seconds || 0
+          const dur = getEffectiveCallDuration(rawDurationSec, matchedLog?.lead_details)
+          const isAnswered = contact.status === 'completed' || dur.rawTotalSeconds > 0
+          const durationSec = dur.bufferedTotalSeconds
           const attempts = contact.status === 'pending' ? 0 : 1
 
           return {
@@ -106,6 +109,8 @@ export async function GET(req: NextRequest) {
             attempts: attempts,
             answered: isAnswered,
             duration_seconds: durationSec,
+            ai_duration_seconds: dur.aiSeconds,
+            human_duration_seconds: dur.humanSeconds,
             cost: matchedLog?.cost || 0,
             recording_url: recording,
             last_call_at: matchedLog?.created_at || contact.updated_at || contact.created_at
