@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useState, useEffect, useRef, useCallback } from 'react'
-import { useRouter } from 'next/navigation'
+import { useRouter, usePathname } from 'next/navigation'
 import { supabase } from '@/lib/supabaseClient'
 import { useOrg } from '@/contexts/OrgContext'
 import { Clock, Phone, MessageSquare, X } from 'lucide-react'
@@ -55,15 +55,32 @@ function playNotificationChime() {
   }
 }
 
+const PUBLIC_PREFIXES = [
+  '/employee-report',
+  '/login',
+  '/register',
+  '/book/',
+  '/appointment/',
+  '/schedule/',
+  '/booking/',
+  '/meet/',
+  '/call/',
+]
+
 export default function FollowupNotifier() {
   const router = useRouter()
+  const pathname = usePathname()
   const { profile } = useOrg()
   const [activeAlerts, setActiveAlerts] = useState<DueFollowup[]>([])
   const alertedIdsRef = useRef<Set<string>>(new Set())
 
+  const isPublicPage = Boolean(
+    pathname && (pathname === '/' || PUBLIC_PREFIXES.some(p => pathname.startsWith(p)))
+  )
+
   // Poll for due follow-ups (every 25 seconds)
   const checkDueFollowups = useCallback(async () => {
-    if (!profile?.id) return
+    if (!profile?.id || isPublicPage) return
 
     try {
       const { data: { session } } = await supabase.auth.getSession()
@@ -100,10 +117,10 @@ export default function FollowupNotifier() {
     } catch (err) {
       console.error('[FollowupNotifier] Error checking due followups:', err)
     }
-  }, [profile?.id])
+  }, [profile?.id, isPublicPage])
 
   useEffect(() => {
-    if (!profile?.id) return
+    if (!profile?.id || isPublicPage) return
 
     checkDueFollowups()
     const interval = setInterval(checkDueFollowups, 120000)
@@ -118,7 +135,7 @@ export default function FollowupNotifier() {
       clearInterval(interval)
       window.removeEventListener('followup-updated', handleFollowupUpdate)
     }
-  }, [profile?.id, checkDueFollowups])
+  }, [profile?.id, isPublicPage, checkDueFollowups])
 
   // Dismiss / Mark as notified
   const handleDismiss = async (item: DueFollowup) => {
@@ -169,7 +186,7 @@ export default function FollowupNotifier() {
     }
   }
 
-  if (activeAlerts.length === 0) return null
+  if (isPublicPage || activeAlerts.length === 0) return null
 
   return (
     /* Option 2: In-App Floating Alert Banners */

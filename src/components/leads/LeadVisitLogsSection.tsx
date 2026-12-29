@@ -22,9 +22,11 @@ interface VisitReportItem {
 export default function LeadVisitLogsSection({
   leadId,
   phoneNumber,
+  card = false,
 }: {
   leadId?: string | null
   phoneNumber?: string | null
+  card?: boolean
 }) {
   const [reports, setReports] = useState<VisitReportItem[]>([])
   const [loading, setLoading] = useState(true)
@@ -68,7 +70,10 @@ export default function LeadVisitLogsSection({
   }, [leadId, phoneNumber])
 
   return (
-    <div className="space-y-3 pt-2 border-t border-gray-200/70 dark:border-gray-800/70">
+    <div className={card
+      ? 'p-4 bg-white dark:bg-gray-900/60 backdrop-blur-md rounded-2xl border border-gray-200 dark:border-gray-800/80 shadow-sm space-y-3'
+      : 'space-y-3 pt-2 border-t border-gray-200/70 dark:border-gray-800/70'
+    }>
       <div className="flex items-center justify-between">
         <h4 className="text-xs font-bold uppercase text-gray-400 tracking-wider flex items-center gap-1.5">
           <ClipboardList className="w-3.5 h-3.5 text-emerald-500" />

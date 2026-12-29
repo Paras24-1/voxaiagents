@@ -11,6 +11,7 @@ import { INDIAN_STATES } from '@/lib/constants'
 import { formatLeadSerialNumber } from '@/lib/leadUtils'
 import { RefreshCw, Phone, User, Target, MapPin, Wrench, Star, CheckCircle, MessageSquare, TrendingUp, StickyNote, Save, Calendar, Clock, Trash2, X, Plus, Check, Edit2, Ban, ChevronDown, Loader2, Tag, ArrowLeft, Hash, ExternalLink, BookOpen } from 'lucide-react'
 import AddToPhonebookModal from '@/components/bulk/AddToPhonebookModal'
+import LeadVisitLogsSection from '@/components/leads/LeadVisitLogsSection'
 
 const getLocalDateString = (d: Date) => {
   const year = d.getFullYear();
@@ -1280,6 +1281,15 @@ export default function LeadPanel({ conversation, lead, onLeadUpdate, onBack }: 
             )}
           </div>
         </div>
+
+        {/* Employee Visit Reports Section (OSMO RO 2 only) */}
+        {isOsmoRo2 && (
+          <LeadVisitLogsSection
+            leadId={lead?.id}
+            phoneNumber={lead?.phone_number || conversation.phone_number}
+            card
+          />
+        )}
 
         {/* Notes Section */}
         <div className="p-4 bg-white dark:bg-gray-900/60 backdrop-blur-md rounded-2xl border border-gray-250 dark:border-gray-800/80 shadow-sm">

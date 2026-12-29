@@ -34,6 +34,7 @@ const STARTER_PROMPTS = [
 ]
 
 const PUBLIC_PREFIXES = [
+  '/employee-report',
   '/login',
   '/register',
   '/book/',
