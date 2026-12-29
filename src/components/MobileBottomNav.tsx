@@ -78,7 +78,7 @@ export default function MobileBottomNav() {
 
   // Don't render if user not logged in or on auth pages, or if pathname is not yet resolved
   // User explicitly requested: In Chats section, do NOT show the bottom menu on phone!
-  if (!user || !pathname || pathname === '/login' || pathname === '/register' || pathname === '/' || pathname.startsWith('/chats')) {
+  if (!user || !pathname || pathname === '/login' || pathname === '/register' || pathname === '/' || pathname.startsWith('/chats') || pathname.startsWith('/employee-report')) {
     return null
   }
 

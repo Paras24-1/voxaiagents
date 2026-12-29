@@ -5,13 +5,14 @@ import { createPortal } from 'react-dom'
 import { useRouter, usePathname } from 'next/navigation'
 import Link from 'next/link'
 import { useOrg } from '@/contexts/OrgContext'
+import { isOsmoRo2Org } from '@/lib/osmoPhonebooks'
 import { useTheme } from 'next-themes'
 import AdminPanel from '@/components/admin/AdminPanel'
 import SettingsPanel from '@/components/admin/SettingsPanel'
 import { supabase } from '@/lib/supabaseClient'
 import { 
   Menu, X, BarChart2, MessageSquare, Calendar, Users, 
-  Send, Sun, Moon, Settings, LogOut, Package, PhoneCall, ShoppingBag, Mail, Shield, MessageCircle, Globe, GitBranch, Brain, Sparkles, Megaphone, Share2, Trash2
+  Send, Sun, Moon, Settings, LogOut, Package, PhoneCall, ShoppingBag, Mail, Shield, MessageCircle, Globe, GitBranch, Brain, Sparkles, Megaphone, Share2, Trash2, ClipboardList
 } from 'lucide-react'
 
 export default function Sidebar() {
@@ -120,6 +121,7 @@ export default function Sidebar() {
   }, [profile?.org_id])
 
   const isVoiceOnly = Boolean(org?.voice_only)
+  const showEmployeeLog = isOsmoRo2Org(org, profile?.email)
 
   const navItems = [
     {
@@ -199,6 +201,12 @@ export default function Sidebar() {
       href: '/leads',
       icon: Users,
       visible: true
+    },
+    {
+      name: 'Employee Log',
+      href: '/employee-log',
+      icon: ClipboardList,
+      visible: showEmployeeLog
     },
     {
       name: 'Products',

@@ -121,6 +121,7 @@ export default function LeadsPage() {
 }
 
 import { classifyOsmoContact } from '@/lib/osmoPhonebooks'
+import LeadVisitLogsSection from '@/components/leads/LeadVisitLogsSection'
 import { INDIAN_STATES } from '@/lib/constants'
 import { formatLeadSerialNumber } from '@/lib/leadUtils'
 
@@ -3381,6 +3382,14 @@ function LeadsContent() {
                     </div>
                   )}
                 </div>
+
+                {/* Employee Field Visit Logs (OSMO RO 2 ONLY) */}
+                {isOsmoRo2 && (
+                  <LeadVisitLogsSection
+                    leadId={activeLead.id}
+                    phoneNumber={activeLead.phone_number}
+                  />
+                )}
 
               </div>
 
