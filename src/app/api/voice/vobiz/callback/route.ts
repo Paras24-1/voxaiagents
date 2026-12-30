@@ -64,21 +64,36 @@ export async function POST(req: NextRequest) {
       if (r.call_uuid && r.recording_url) uuidToUrl[r.call_uuid] = r.recording_url
     }
 
-    // 2. Fetch all DB call logs missing recording_url in pages
+    // 2. Fetch all DB call logs missing recording_url in parallel pages
+    const { count: logCount } = await supabaseAdmin
+      .from('call_logs')
+      .select('id', { count: 'exact', head: true })
+      .is('recording_url', null)
+      .not('call_sid', 'is', null)
+
     let allLogs: any[] = []
-    let from = 0
-    const pageSize = 1000
-    while (true) {
-      const { data } = await supabaseAdmin
-        .from('call_logs')
-        .select('id, call_sid')
-        .is('recording_url', null)
-        .not('call_sid', 'is', null)
-        .range(from, from + pageSize - 1)
-      if (!data || data.length === 0) break
-      allLogs = allLogs.concat(data)
-      if (data.length < pageSize) break
-      from += pageSize
+    const totalLogs = logCount || 0
+    if (totalLogs > 0) {
+      const pageSize = 1000
+      const totalPages = Math.ceil(totalLogs / pageSize)
+      const BATCH = 6
+      for (let start = 0; start < totalPages; start += BATCH) {
+        const idxs = Array.from({ length: Math.min(BATCH, totalPages - start) }, (_, i) => start + i)
+        const results = await Promise.all(
+          idxs.map(p => {
+            const from = p * pageSize
+            return supabaseAdmin
+              .from('call_logs')
+              .select('id, call_sid')
+              .is('recording_url', null)
+              .not('call_sid', 'is', null)
+              .range(from, from + pageSize - 1)
+          })
+        )
+        for (const r of results) {
+          if (r.data && r.data.length > 0) allLogs.push(...r.data)
+        }
+      }
     }
 
     // 3. Match and update

@@ -25,19 +25,34 @@ export async function GET(req: NextRequest) {
           // Mark as sending
           await supabaseAdmin.from('campaigns').update({ status: 'sending', started_at: nowIso }).eq('id', camp.id)
 
-          // Fetch contacts with pagination to avoid 1000 limit
+          // Fetch contacts in parallel batches to avoid sequential 1000-row stalls
+          const { count: cCount } = await supabaseAdmin
+            .from('campaign_contacts')
+            .select('id', { count: 'exact', head: true })
+            .eq('campaign_id', camp.id)
+
           let contacts: any[] = []
-          let cFrom = 0
-          while (true) {
-            const { data: chunk, error: cErr } = await supabaseAdmin
-              .from('campaign_contacts')
-              .select('*')
-              .eq('campaign_id', camp.id)
-              .range(cFrom, cFrom + 999)
-            if (cErr || !chunk || chunk.length === 0) break
-            contacts.push(...chunk)
-            if (chunk.length < 1000) break
-            cFrom += 1000
+          const cTotal = cCount || 0
+          if (cTotal > 0) {
+            const PAGE_SIZE = 1000
+            const totalPages = Math.ceil(cTotal / PAGE_SIZE)
+            const BATCH = 6
+            for (let start = 0; start < totalPages; start += BATCH) {
+              const idxs = Array.from({ length: Math.min(BATCH, totalPages - start) }, (_, i) => start + i)
+              const results = await Promise.all(
+                idxs.map(p => {
+                  const cFrom = p * PAGE_SIZE
+                  return supabaseAdmin
+                    .from('campaign_contacts')
+                    .select('*')
+                    .eq('campaign_id', camp.id)
+                    .range(cFrom, cFrom + PAGE_SIZE - 1)
+                })
+              )
+              for (const r of results) {
+                if (!r.error && r.data && r.data.length > 0) contacts.push(...r.data)
+              }
+            }
           }
           
           if (contacts && contacts.length > 0) {

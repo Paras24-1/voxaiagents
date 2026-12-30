@@ -26,23 +26,41 @@ export async function GET(req: NextRequest) {
       endDate = `${dateStr}T23:59:59.999Z`
     }
 
-    let conversations: any[] = []
-    let from = 0
-    while (true) {
-      const { data, error } = await supabaseAdmin
-        .from('conversations')
-        .select('id, name, phone_number, created_at, stage, assigned_to')
-        .eq('org_id', orgId)
-        .gte('created_at', startDate)
-        .lte('created_at', endDate)
-        .order('created_at', { ascending: false })
-        .range(from, from + 999)
+    const { count, error: countErr } = await supabaseAdmin
+      .from('conversations')
+      .select('id', { count: 'exact', head: true })
+      .eq('org_id', orgId)
+      .gte('created_at', startDate)
+      .lte('created_at', endDate)
 
-      if (error) throw error
-      if (!data || data.length === 0) break
-      conversations.push(...data)
-      if (data.length < 1000) break
-      from += 1000
+    if (countErr) throw countErr
+    const total = count || 0
+    let conversations: any[] = []
+
+    if (total > 0) {
+      const PAGE_SIZE = 1000
+      const totalPages = Math.ceil(total / PAGE_SIZE)
+      const BATCH = 6
+      for (let start = 0; start < totalPages; start += BATCH) {
+        const idxs = Array.from({ length: Math.min(BATCH, totalPages - start) }, (_, i) => start + i)
+        const results = await Promise.all(
+          idxs.map(p => {
+            const from = p * PAGE_SIZE
+            return supabaseAdmin
+              .from('conversations')
+              .select('id, name, phone_number, created_at, stage, assigned_to')
+              .eq('org_id', orgId)
+              .gte('created_at', startDate)
+              .lte('created_at', endDate)
+              .order('created_at', { ascending: false })
+              .range(from, from + PAGE_SIZE - 1)
+          })
+        )
+        for (const r of results) {
+          if (r.error) throw r.error
+          if (r.data && r.data.length > 0) conversations.push(...r.data)
+        }
+      }
     }
 
     // Resolve assigned agent names in a single query

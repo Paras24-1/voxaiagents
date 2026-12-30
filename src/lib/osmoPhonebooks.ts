@@ -293,38 +293,48 @@ export function invalidateUnifiedCache(orgId: string) {
 
 export async function fetchUnifiedOsmoContacts(orgId: string) {
 
-  // 1. Fetch all conversations and leads for this org
-  let conversations: any[] = []
-  let fromConv = 0
-  while (true) {
-    const { data, error } = await supabaseAdmin
+  // 1. Fetch all conversations and leads for this org in parallel batches
+  const [{ count: convCount }, { count: leadCount }] = await Promise.all([
+    supabaseAdmin
       .from('conversations')
-      .select('*')
-      .eq('org_id', orgId)
-      .order('updated_at', { ascending: false })
-      .range(fromConv, fromConv + 999)
-    if (error) break
-    if (!data || data.length === 0) break
-    conversations.push(...data)
-    if (data.length < 1000) break
-    fromConv += 1000
+      .select('id', { count: 'exact', head: true })
+      .eq('org_id', orgId),
+    supabaseAdmin
+      .from('leads')
+      .select('id', { count: 'exact', head: true })
+      .eq('org_id', orgId),
+  ])
+
+  const fetchPagedParallel = async (table: 'conversations' | 'leads', total: number, orderCol: string) => {
+    const out: any[] = []
+    if (total <= 0) return out
+    const PAGE_SIZE = 1000
+    const totalPages = Math.ceil(total / PAGE_SIZE)
+    const BATCH = 6
+    for (let start = 0; start < totalPages; start += BATCH) {
+      const idxs = Array.from({ length: Math.min(BATCH, totalPages - start) }, (_, i) => start + i)
+      const results = await Promise.all(
+        idxs.map(p => {
+          const from = p * PAGE_SIZE
+          return supabaseAdmin
+            .from(table)
+            .select('*')
+            .eq('org_id', orgId)
+            .order(orderCol, { ascending: false })
+            .range(from, from + PAGE_SIZE - 1)
+        })
+      )
+      for (const r of results) {
+        if (!r.error && r.data && r.data.length > 0) out.push(...r.data)
+      }
+    }
+    return out
   }
 
-  let leads: any[] = []
-  let fromLead = 0
-  while (true) {
-    const { data, error } = await supabaseAdmin
-      .from('leads')
-      .select('*')
-      .eq('org_id', orgId)
-      .order('created_at', { ascending: false })
-      .range(fromLead, fromLead + 999)
-    if (error) break
-    if (!data || data.length === 0) break
-    leads.push(...data)
-    if (data.length < 1000) break
-    fromLead += 1000
-  }
+  const [conversations, leads] = await Promise.all([
+    fetchPagedParallel('conversations', convCount || 0, 'updated_at'),
+    fetchPagedParallel('leads', leadCount || 0, 'created_at'),
+  ])
 
   // 2. Map them
   const convsById = new Map<string, any>()

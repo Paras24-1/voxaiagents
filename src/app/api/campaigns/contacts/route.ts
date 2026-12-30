@@ -10,22 +10,39 @@ export async function GET(req: NextRequest) {
     const campaignId = searchParams.get('campaign_id')
     if (!campaignId) return NextResponse.json({ error: 'campaign_id required' }, { status: 400 })
 
-    let allContacts: any[] = []
-    let from = 0
-    while (true) {
-      const { data, error } = await supabaseAdmin
-        .from('campaign_contacts')
-        .select('*')
-        .eq('campaign_id', campaignId)
-        .eq('org_id', orgId)
-        .order('created_at', { ascending: true })
-        .range(from, from + 999)
+    const { count, error: countErr } = await supabaseAdmin
+      .from('campaign_contacts')
+      .select('id', { count: 'exact', head: true })
+      .eq('campaign_id', campaignId)
+      .eq('org_id', orgId)
 
-      if (error) throw error
-      if (!data || data.length === 0) break
-      allContacts.push(...data)
-      if (data.length < 1000) break
-      from += 1000
+    if (countErr) throw countErr
+    const total = count || 0
+    if (total === 0) return NextResponse.json([])
+
+    const PAGE_SIZE = 1000
+    const totalPages = Math.ceil(total / PAGE_SIZE)
+    const allContacts: any[] = []
+
+    const BATCH = 6
+    for (let start = 0; start < totalPages; start += BATCH) {
+      const idxs = Array.from({ length: Math.min(BATCH, totalPages - start) }, (_, i) => start + i)
+      const results = await Promise.all(
+        idxs.map(p => {
+          const from = p * PAGE_SIZE
+          return supabaseAdmin
+            .from('campaign_contacts')
+            .select('*')
+            .eq('campaign_id', campaignId)
+            .eq('org_id', orgId)
+            .order('created_at', { ascending: true })
+            .range(from, from + PAGE_SIZE - 1)
+        })
+      )
+      for (const r of results) {
+        if (r.error) throw r.error
+        if (r.data && r.data.length > 0) allContacts.push(...r.data)
+      }
     }
 
     return NextResponse.json(allContacts)
