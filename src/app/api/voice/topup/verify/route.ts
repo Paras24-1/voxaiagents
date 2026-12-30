@@ -63,8 +63,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Payment does not belong to this organization.' }, { status: 403 })
     }
 
-    // 3. Persist idempotency check in call_logs/topup metadata if table exists, fallback to in-memory set
-    const addedCredits = Number((Number(payData.amount) / 100).toFixed(2))
+    // 3. Credit only the base amount (excluding 18% GST) to the voice wallet
+    const totalPaid = Number((Number(payData.amount) / 100).toFixed(2))
+    const noteBase = Number(payData.notes?.base_amount || 0)
+    const addedCredits = noteBase > 0 && noteBase <= totalPaid
+      ? Number(noteBase.toFixed(2))
+      : Number((totalPaid / 1.18).toFixed(2))
+    const gstAmount = Number((totalPaid - addedCredits).toFixed(2))
     const addedMinutes = Number((addedCredits / VOICE_RATE_PER_MINUTE).toFixed(1))
 
     // 4. Credit voice_organizations.wallet_balance
@@ -87,11 +92,13 @@ export async function POST(req: NextRequest) {
     if (updateErr) throw updateErr
 
     processedPayments.add(razorpay_payment_id)
-    console.log(`[Razorpay Verify] ✅ Credited ₹${addedCredits} (~${addedMinutes} mins) to voiceOrgId=${voiceOrgId}. Old=₹${currentBalance}, New=₹${newBalance}, Payment=${razorpay_payment_id}`)
+    console.log(`[Razorpay Verify] ✅ Credited ₹${addedCredits} (GST ₹${gstAmount}, Total Paid ₹${totalPaid}, ~${addedMinutes} mins) to voiceOrgId=${voiceOrgId}. Old=₹${currentBalance}, New=₹${newBalance}, Payment=${razorpay_payment_id}`)
 
     return NextResponse.json({
       success: true,
       addedCredits,
+      gstAmount,
+      totalPaid,
       addedMinutes,
       newBalance,
       paymentId: razorpay_payment_id,

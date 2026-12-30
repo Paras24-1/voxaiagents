@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getOrgId, resolveVoiceOrgId } from '@/lib/supabase'
 import { VOICE_RATE_PER_MINUTE } from '@/lib/constants'
 
+const GST_RATE = 0.18
+
 export async function POST(req: NextRequest) {
   try {
     const orgId = await getOrgId(req)
@@ -22,26 +24,29 @@ export async function POST(req: NextRequest) {
     const rawMinutes = Number(body.minutes || 0)
     const rawAmount = Number(body.amount || 0)
 
-    const amountInRupees = rawAmount > 0
+    const baseAmount = rawAmount > 0
       ? Math.round(rawAmount * 100) / 100
       : Math.round(rawMinutes * VOICE_RATE_PER_MINUTE * 100) / 100
 
-    if (!Number.isFinite(amountInRupees) || amountInRupees < 50) {
+    if (!Number.isFinite(baseAmount) || baseAmount < 50) {
       return NextResponse.json(
-        { error: 'Minimum top-up amount is ₹50.' },
+        { error: 'Minimum top-up amount is ₹50 (before GST).' },
         { status: 400 }
       )
     }
-    if (amountInRupees > 500000) {
+    if (baseAmount > 500000) {
       return NextResponse.json(
         { error: 'Maximum single top-up amount is ₹5,00,000.' },
         { status: 400 }
       )
     }
 
+    const gstAmount = Math.round(baseAmount * GST_RATE * 100) / 100
+    const totalAmount = Math.round((baseAmount + gstAmount) * 100) / 100
+
     const voiceOrgId = await resolveVoiceOrgId(orgId)
-    const amountInPaise = Math.round(amountInRupees * 100)
-    const minutes = Number((amountInRupees / VOICE_RATE_PER_MINUTE).toFixed(1))
+    const amountInPaise = Math.round(totalAmount * 100)
+    const minutes = Number((baseAmount / VOICE_RATE_PER_MINUTE).toFixed(1))
 
     const authHeader = 'Basic ' + Buffer.from(`${keyId}:${keySecret}`).toString('base64')
     const receipt = `vox_${voiceOrgId.slice(0, 8)}_${Date.now()}`
@@ -61,6 +66,10 @@ export async function POST(req: NextRequest) {
           voice_org_id: voiceOrgId,
           minutes: String(minutes),
           rate_per_minute: String(VOICE_RATE_PER_MINUTE),
+          base_amount: String(baseAmount),
+          gst_rate: '18',
+          gst_amount: String(gstAmount),
+          total_amount: String(totalAmount),
           purpose: 'voice_minutes_topup',
         },
       }),
@@ -80,7 +89,11 @@ export async function POST(req: NextRequest) {
       amount: orderData.amount,
       currency: orderData.currency || 'INR',
       keyId,
-      rupees: amountInRupees,
+      baseAmount,
+      gstAmount,
+      totalAmount,
+      gstRate: 18,
+      rupees: totalAmount,
       minutes,
     })
   } catch (err: any) {

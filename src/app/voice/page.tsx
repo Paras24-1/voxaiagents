@@ -626,7 +626,7 @@ function VoiceDashboardContent() {
         amount: orderData.amount,
         currency: orderData.currency || 'INR',
         name: 'VoxAI Voice Credits',
-        description: `${orderData.minutes} Voice Calling Minutes`,
+        description: `${orderData.minutes} Voice Minutes (₹${orderData.baseAmount} + 18% GST)`,
         order_id: orderData.orderId,
         prefill: {
           name: org?.name || '',
@@ -1158,11 +1158,29 @@ function VoiceDashboardContent() {
                 />
               </div>
 
-              <div className="p-3 rounded-xl bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 flex items-center justify-between text-xs">
-                <span className="text-gray-500 font-semibold">Total Payable</span>
-                <span className="text-base font-extrabold text-gray-900 dark:text-white">
-                  ₹{((topUpCustom.trim() ? Math.max(0, Number(topUpCustom) || 0) : topUpMinutes) * RATE_PER_MIN).toFixed(2)}
-                </span>
+              <div className="p-3 rounded-xl bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 space-y-1.5 text-xs">
+                {(() => {
+                  const mins = topUpCustom.trim() ? Math.max(0, Number(topUpCustom) || 0) : topUpMinutes
+                  const base = Math.round(mins * RATE_PER_MIN * 100) / 100
+                  const gst = Math.round(base * 0.18 * 100) / 100
+                  const total = Math.round((base + gst) * 100) / 100
+                  return (
+                    <>
+                      <div className="flex items-center justify-between text-gray-500">
+                        <span>Base Credits ({mins.toLocaleString()} mins)</span>
+                        <span className="font-semibold text-gray-700 dark:text-gray-300">₹{base.toFixed(2)}</span>
+                      </div>
+                      <div className="flex items-center justify-between text-gray-500">
+                        <span>GST (18%)</span>
+                        <span className="font-semibold text-gray-700 dark:text-gray-300">₹{gst.toFixed(2)}</span>
+                      </div>
+                      <div className="pt-1.5 border-t border-gray-200 dark:border-gray-800 flex items-center justify-between">
+                        <span className="text-gray-700 dark:text-gray-200 font-bold">Total Payable</span>
+                        <span className="text-base font-extrabold text-gray-900 dark:text-white">₹{total.toFixed(2)}</span>
+                      </div>
+                    </>
+                  )
+                })()}
               </div>
 
               {topUpError && (
