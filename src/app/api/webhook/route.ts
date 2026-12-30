@@ -44,6 +44,8 @@ const SKIP_ROUND_ROBIN_ORGS = new Set<string>([
 const SECONDARY_WHATSAPP_ORG_MAP: Record<string, string> = {
   '235529944907615': '4eb73b27-8a05-425c-bd85-965ddd7b2979', // Li-Mat Coexistence phone_number_id
   '1435260136834056': '4eb73b27-8a05-425c-bd85-965ddd7b2979', // Li-Mat Coexistence waba_id
+  '101082856186853': '15796123-1287-4e29-a364-2b0ae6c7a1f2', // Thyrocare secondary phone_number_id (919099844406)
+  '103554972601949': '15796123-1287-4e29-a364-2b0ae6c7a1f2', // Thyrocare secondary waba_id
 }
 
 async function resolveOrgId(orgSlug: string, phoneId?: string, wabaId?: string): Promise<string | null> {
