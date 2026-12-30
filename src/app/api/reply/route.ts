@@ -280,7 +280,7 @@ export async function POST(req: NextRequest) {
     ) ? settings.n8n_reply_webhook_url : null
 
     const primaryWebhookUrl = validReplyWebhook
-    const fallbackWebhookUrl = settings?.n8n_webhook_url || process.env.N8N_BULK_WEBHOOK_URL || 'https://resplendent-rejoicing-production-4b92.up.railway.app/webhook/bulk-sendMulti'
+    const fallbackWebhookUrl = settings?.n8n_webhook_url || process.env.N8N_BULK_WEBHOOK_URL || 'https://n8n.voxaiagents.com/webhook/bulk-sendMulti'
 
     const payload = {
       conversation_id,

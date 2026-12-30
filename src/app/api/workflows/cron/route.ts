@@ -43,7 +43,7 @@ export async function GET(req: NextRequest) {
           if (contacts && contacts.length > 0) {
             // Trigger external webhook (n8n)
             const { data: settings } = await supabaseAdmin.from('organization_settings').select('n8n_webhook_url').eq('org_id', camp.org_id).maybeSingle()
-            const DEFAULT_BULK_URL = 'https://resplendent-rejoicing-production-4b92.up.railway.app/webhook/bulk-sendMulti'
+            const DEFAULT_BULK_URL = 'https://n8n.voxaiagents.com/webhook/bulk-sendMulti'
             const n8nUrl = settings?.n8n_webhook_url || process.env.N8N_BULK_WEBHOOK_URL || DEFAULT_BULK_URL
             
             if (n8nUrl) {

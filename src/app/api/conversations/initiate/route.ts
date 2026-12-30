@@ -106,7 +106,7 @@ export async function POST(req: NextRequest) {
           settings?.n8n_webhook_url || 
           validReplyWebhook || 
           process.env.N8N_BULK_WEBHOOK_URL || 
-          'https://resplendent-rejoicing-production-4b92.up.railway.app/webhook/bulk-sendMulti'
+          'https://n8n.voxaiagents.com/webhook/bulk-sendMulti'
 
         const n8nRes = await fetch(targetWebhookUrl, {
           method: 'POST',

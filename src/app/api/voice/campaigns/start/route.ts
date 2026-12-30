@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin, getOrgId, resolveVoiceOrgId } from '@/lib/supabase'
 
 // n8n campaign trigger webhook — handles pacing, batching (2 at a time), wallet checks, and completion
-const N8N_CAMPAIGN_WEBHOOK = 'https://resplendent-rejoicing-production-4b92.up.railway.app/webhook/trigger-voice-campaign'
+const N8N_CAMPAIGN_WEBHOOK = 'https://n8n.voxaiagents.com/webhook/trigger-voice-campaign'
 
 export async function POST(req: NextRequest) {
   try {
