@@ -21,21 +21,44 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
       return NextResponse.json({ error: 'Phonebook not found or unauthorized' }, { status: 404 })
     }
 
-    let allContacts: any[] = []
-    let from = 0
-    while (true) {
-      const { data: contacts, error } = await supabaseAdmin
-        .from('phonebook_contacts')
-        .select('*')
-        .eq('phonebook_id', phonebookId)
-        .order('created_at', { ascending: false })
-        .range(from, from + 999)
+    const { count, error: countError } = await supabaseAdmin
+      .from('phonebook_contacts')
+      .select('id', { count: 'exact', head: true })
+      .eq('phonebook_id', phonebookId)
 
-      if (error) throw error
-      if (!contacts || contacts.length === 0) break
-      allContacts.push(...contacts)
-      if (contacts.length < 1000) break
-      from += 1000
+    if (countError) throw countError
+    const total = count || 0
+    if (total === 0) return NextResponse.json([])
+
+    // PostgREST caps each response at 1,000 rows — fetch pages in parallel (batches of 6)
+    // and select only the columns the UI actually needs.
+    const PAGE_SIZE = 1000
+    const totalPages = Math.ceil(total / PAGE_SIZE)
+    const allContacts: any[] = []
+
+    const BATCH = 6
+    for (let start = 0; start < totalPages; start += BATCH) {
+      const pageIndexes = Array.from(
+        { length: Math.min(BATCH, totalPages - start) },
+        (_, i) => start + i
+      )
+      const results = await Promise.all(
+        pageIndexes.map((p) => {
+          const from = p * PAGE_SIZE
+          return supabaseAdmin
+            .from('phonebook_contacts')
+            .select('phone, name, variables')
+            .eq('phonebook_id', phonebookId)
+            .order('created_at', { ascending: false })
+            .range(from, from + PAGE_SIZE - 1)
+        })
+      )
+      for (const r of results) {
+        if (r.error) throw r.error
+        if (r.data && r.data.length > 0) {
+          allContacts.push(...r.data)
+        }
+      }
     }
 
     return NextResponse.json(allContacts)

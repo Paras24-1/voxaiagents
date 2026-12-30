@@ -276,6 +276,7 @@ function NewCampaign({ onCreated }: { onCreated: () => void }) {
   const [phonebooks, setPhonebooks]             = useState<any[]>([])
   const [selectedPhonebookId, setSelectedPhonebookId] = useState('')
   const [loadingPhonebooks, setLoadingPhonebooks] = useState(false)
+  const [loadingContacts, setLoadingContacts] = useState(false)
   const [saveAsPhonebook, setSaveAsPhonebook]       = useState(false)
   const [phonebookNameInput, setPhonebookNameInput] = useState('')
 
@@ -303,6 +304,7 @@ function NewCampaign({ onCreated }: { onCreated: () => void }) {
   }, [])
 
   const loadPhonebookContacts = async (phonebookId: string) => {
+    setLoadingContacts(true)
     try {
       const { data: { session } } = await supabase.auth.getSession()
       const headers: HeadersInit = session?.access_token ? { 'Authorization': `Bearer ${session.access_token}` } : {}
@@ -329,6 +331,8 @@ function NewCampaign({ onCreated }: { onCreated: () => void }) {
       }
     } catch (err: any) {
       alert(`Error loading phonebook contacts: ${err.message}`)
+    } finally {
+      setLoadingContacts(false)
     }
   }
 
@@ -779,14 +783,15 @@ function NewCampaign({ onCreated }: { onCreated: () => void }) {
               <div className="flex gap-2">
                 <select
                   value={selectedPhonebookId}
+                  disabled={loadingContacts}
                   onChange={(e) => {
                     const id = e.target.value
                     setSelectedPhonebookId(id)
                     if (id) loadPhonebookContacts(id)
                   }}
-                  className="flex-1 px-3 py-2 text-sm rounded-xl bg-gray-150 dark:bg-gray-800 text-gray-800 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
+                  className="flex-1 px-3 py-2 text-sm rounded-xl bg-gray-150 dark:bg-gray-800 text-gray-800 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer disabled:opacity-60"
                 >
-                  <option value="">-- Select Phonebook --</option>
+                  <option value="">{loadingContacts ? 'Loading contacts...' : '-- Select Phonebook --'}</option>
                   {phonebooks.map((pb) => (
                     <option key={pb.id} value={pb.id}>
                       {pb.is_auto_synced ? `⚡ ${pb.name} [Auto Synced]` : pb.name} ({pb.contact_count} contacts)
