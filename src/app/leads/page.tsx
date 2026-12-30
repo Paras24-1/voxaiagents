@@ -328,16 +328,22 @@ function LeadsContent() {
     const target = pendingAutoOpenPhoneRef.current
     if (!target || loading || leads.length === 0) return
     const targetDigits = target.replace(/\D/g, '').slice(-10)
-    const match =
-      leads.find((l) => {
-        const pDigits = String(l.phone_number || '').replace(/\D/g, '').slice(-10)
-        return targetDigits.length >= 10 ? pDigits === targetDigits : String(l.phone_number || '').includes(target)
-      }) || leads[0]
+    // Wait until search filter has applied so we never match against stale unfiltered leads
+    const currentSearchDigits = search.replace(/\D/g, '').slice(-10)
+    if (targetDigits.length >= 10 && currentSearchDigits !== targetDigits) return
+    if (targetDigits.length < 10 && search.trim().toLowerCase() !== target.trim().toLowerCase()) return
+
+    const match = leads.find((l) => {
+      const pDigits = String(l.phone_number || '').replace(/\D/g, '').slice(-10)
+      return targetDigits.length >= 10
+        ? pDigits === targetDigits
+        : String(l.phone_number || '').includes(target)
+    })
     if (match) {
       pendingAutoOpenPhoneRef.current = null
       handleViewLead(match)
     }
-  }, [leads, loading])
+  }, [leads, loading, search])
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -529,7 +535,20 @@ function LeadsContent() {
       const { data, hasMore: more } = await res.json()
       
       if (loadMore) {
-        setLeads(prev => [...prev, ...data])
+        setLeads(prev => {
+          const seenPhones = new Set(
+            prev.map(l => String(l.phone_number || '').replace(/\D/g, '').slice(-10)).filter(d => d.length >= 10)
+          )
+          const seenIds = new Set(prev.map(l => l.id))
+          const dedupedNew = (Array.isArray(data) ? data : []).filter((l: Lead) => {
+            if (seenIds.has(l.id)) return false
+            const digits = String(l.phone_number || '').replace(/\D/g, '').slice(-10)
+            if (digits.length >= 10 && seenPhones.has(digits)) return false
+            if (digits.length >= 10) seenPhones.add(digits)
+            return true
+          })
+          return [...prev, ...dedupedNew]
+        })
         setPage(currentPage)
       } else if (silent) {
         setLeads(prev => {

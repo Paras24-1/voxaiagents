@@ -37,13 +37,13 @@ export async function GET(req: NextRequest) {
       .order('created_at', { ascending: false })
       .range(from, from + limit)
 
-    if (leadId) {
+    const last10 = phone ? phone.replace(/\D/g, '').slice(-10) : ''
+    if (leadId && last10.length >= 10) {
+      query = query.or(`lead_id.eq.${leadId},phone_last10.eq.${last10}`)
+    } else if (leadId) {
       query = query.eq('lead_id', leadId)
-    } else if (phone) {
-      const last10 = phone.replace(/\D/g, '').slice(-10)
-      if (last10.length >= 10) {
-        query = query.eq('phone_last10', last10)
-      }
+    } else if (last10.length >= 10) {
+      query = query.eq('phone_last10', last10)
     }
 
     if (category && category !== 'all') {

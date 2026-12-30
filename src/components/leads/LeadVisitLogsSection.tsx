@@ -45,7 +45,7 @@ export default function LeadVisitLogsSection({
         const { data: { session } } = await supabase.auth.getSession()
         const params = new URLSearchParams({ limit: '15' })
         if (leadId) params.set('lead_id', leadId)
-        else if (phoneNumber) params.set('phone', phoneNumber)
+        if (phoneNumber) params.set('phone', phoneNumber)
 
         const res = await fetch(`/api/employee-reports?${params.toString()}`, {
           headers: session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {},

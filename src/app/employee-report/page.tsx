@@ -196,7 +196,11 @@ export default function EmployeeReportFormPage() {
     }
   }
 
-  const handleChangePhone = () => {
+  const handleChangePhone = (e?: React.MouseEvent<HTMLButtonElement>) => {
+    if (e) {
+      e.preventDefault()
+      e.stopPropagation()
+    }
     setLookupDone(false)
     setFoundLead(null)
     setLookupSource(null)
@@ -452,9 +456,10 @@ export default function EmployeeReportFormPage() {
                   </div>
                   {!lookupDone ? (
                     <button
+                      key="check-phone-btn"
                       type="submit"
                       disabled={lookingUp}
-                      className="px-5 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm flex items-center gap-2 shrink-0 shadow-md shadow-emerald-600/20 disabled:opacity-60 transition-all"
+                      className="px-5 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm flex items-center gap-2 shrink-0 shadow-md shadow-emerald-600/20 disabled:opacity-60 transition-all cursor-pointer relative z-10"
                     >
                       {lookingUp ? (
                         <Loader2 className="w-4 h-4 animate-spin" />
@@ -465,9 +470,10 @@ export default function EmployeeReportFormPage() {
                     </button>
                   ) : (
                     <button
+                      key="change-phone-btn"
                       type="button"
                       onClick={handleChangePhone}
-                      className="px-4 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs flex items-center gap-1.5 shrink-0 transition-all"
+                      className="px-4 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs flex items-center gap-1.5 shrink-0 transition-all cursor-pointer relative z-10"
                     >
                       <ArrowLeft className="w-3.5 h-3.5" />
                       Change

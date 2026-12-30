@@ -405,7 +405,68 @@ export async function GET(req: NextRequest) {
       }
     }).filter(Boolean)
 
-    return NextResponse.json({ data: enrichedLeads, hasMore })
+    // Merge duplicate Voice & WhatsApp leads sharing the same phone number (last 10 digits)
+    const mergedByPhone = new Map<string, any>()
+    const dedupedLeads: any[] = []
+
+    for (const lead of enrichedLeads as any[]) {
+      const digits = String(lead.phone_number || '').replace(/\D/g, '').slice(-10)
+      if (digits.length < 10) {
+        dedupedLeads.push(lead)
+        continue
+      }
+
+      const existing = mergedByPhone.get(digits)
+      if (!existing) {
+        const entry = {
+          ...lead,
+          merged_ids: [lead.id],
+          merged_sources: lead.source ? [lead.source] : [],
+        }
+        mergedByPhone.set(digits, entry)
+        dedupedLeads.push(entry)
+        continue
+      }
+
+      // Merge metadata & key fields (prefer non-empty name, higher score, richer category, existing conversation_id)
+      const mergedMeta = { ...(lead.metadata || {}), ...(existing.metadata || {}) }
+      const mergedSources = Array.from(
+        new Set([...(existing.merged_sources || []), ...(lead.source ? [lead.source] : [])].filter(Boolean))
+      )
+      const hasGenericName = (n?: string) => !n || n === 'Unknown' || /^\+?\d+$/.test(n.replace(/[\s-]/g, ''))
+      const bestName = !hasGenericName(existing.name) ? existing.name : (!hasGenericName(lead.name) ? lead.name : existing.name)
+      const bestCategory = (existing.osmo_category && existing.osmo_category !== 'unfiltered')
+        ? existing.osmo_category
+        : (lead.osmo_category || existing.osmo_category)
+      const bestScore = Math.max(Number(existing.lead_score || 0), Number(lead.lead_score || 0))
+      const bestQuality = bestScore > 50 ? 'hot' : (bestScore >= 25 ? 'warm' : 'cold')
+      const combinedNotes = [existing.notes, lead.notes]
+        .filter((n, i, arr) => n && arr.indexOf(n) === i)
+        .join('\n---\n') || null
+
+      existing.name = bestName
+      existing.customer_name = bestName
+      existing.osmo_category = bestCategory
+      existing.lead_type = bestCategory || 'unfiltered'
+      existing.lead_score = bestScore
+      existing.lead_quality = bestQuality
+      existing.lead_temperature = bestQuality.toUpperCase()
+      existing.conversation_id = existing.conversation_id || lead.conversation_id || null
+      existing.notes = combinedNotes
+      existing.followup_date = existing.followup_date || lead.followup_date || null
+      existing.followup_notes = existing.followup_notes || lead.followup_notes || null
+      existing.metadata = {
+        ...mergedMeta,
+        lead_type: bestCategory || 'unfiltered',
+        category: bestCategory || 'unfiltered',
+        notes: combinedNotes,
+      }
+      existing.merged_ids = Array.from(new Set([...(existing.merged_ids || [existing.id]), lead.id]))
+      existing.merged_sources = mergedSources
+      existing.source = mergedSources.length > 1 ? mergedSources.join(' + ') : (existing.source || lead.source)
+    }
+
+    return NextResponse.json({ data: dedupedLeads, hasMore })
   } catch (err: unknown) {
     console.error('[leads-list]', err)
     const error = err instanceof Error ? err.message : 'Unknown error'
