@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { MessageSquare, Users, Brain, Send, Menu, PhoneCall } from 'lucide-react'
+import { MessageSquare, Users, Brain, Send, Menu, PhoneCall, ClipboardList } from 'lucide-react'
 import { useOrg } from '@/contexts/OrgContext'
 import { supabase } from '@/lib/supabaseClient'
 
@@ -99,7 +99,14 @@ export default function MobileBottomNav() {
           href: '/voice',
           icon: PhoneCall,
           badge: null,
-          isActive: Boolean(pathname?.startsWith('/voice'))
+          isActive: pathname === '/voice'
+        },
+        {
+          name: 'Summaries',
+          href: '/voice/summaries',
+          icon: ClipboardList,
+          badge: null,
+          isActive: Boolean(pathname?.startsWith('/voice/summaries'))
         },
         {
           name: 'Leads',

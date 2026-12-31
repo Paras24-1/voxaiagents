@@ -173,6 +173,12 @@ export default function Sidebar() {
       visible: true
     },
     {
+      name: 'Call Summaries',
+      href: '/voice/summaries',
+      icon: ClipboardList,
+      visible: isVoiceOnly || Boolean(org?.has_voice_ai)
+    },
+    {
       name: 'Comments',
       href: '/comments',
       icon: MessageCircle,

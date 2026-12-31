@@ -975,22 +975,32 @@ function VoiceDashboardContent() {
                             {log.cost > 0 ? `₹${log.cost.toFixed(2)}` : '₹0.00'}
                           </td>
                           <td className="px-5 py-3.5 text-right align-middle select-none">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                setExpandedLogId(isExpanded ? null : log.id)
-                              }}
-                              className="p-1.5 text-gray-500 hover:text-emerald-600 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors inline-flex items-center gap-1.5 font-bold text-[10px] uppercase tracking-wide border border-transparent hover:border-gray-150"
-                            >
+                            <div className="inline-flex items-center justify-end gap-2">
                               {log.recording_url && (
-                                <span className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
-                                  Play
-                                </span>
+                                <div
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="inline-flex items-center"
+                                >
+                                  <audio
+                                    controls
+                                    preload="none"
+                                    src={`/api/voice/recordings/play?url=${encodeURIComponent(log.recording_url)}`}
+                                    className="h-7 w-44 sm:w-52"
+                                  />
+                                </div>
                               )}
-                              Transcript
-                              {isExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-                            </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setExpandedLogId(isExpanded ? null : log.id)
+                                }}
+                                className="p-1.5 text-gray-500 hover:text-emerald-600 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors inline-flex items-center gap-1.5 font-bold text-[10px] uppercase tracking-wide border border-transparent hover:border-gray-150"
+                              >
+                                Transcript
+                                {isExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       </React.Fragment>
@@ -1039,10 +1049,13 @@ function VoiceDashboardContent() {
                 );
               }
               const st = log?.status?.toLowerCase() || '';
+              const isWebRtc = !(log as any)?.call_sid;
               const isUnanswered = st === 'no-answer' || st === 'no_answer' || st === 'noanswer';
               const isFailed = st === 'failed' || st === 'busy' || st === 'canceled';
-              const emoji = isUnanswered ? '📵' : isFailed ? '❌' : '🎙️';
-              const reason = isUnanswered
+              const emoji = isWebRtc ? '🌐' : isUnanswered ? '📵' : isFailed ? '❌' : '🎙️';
+              const reason = isWebRtc
+                ? 'WebRTC test call — no telephony recording'
+                : isUnanswered
                 ? 'Call was not answered — no recording available'
                 : isFailed
                 ? 'Call failed to connect — no recording available'

@@ -1,5 +1,37 @@
 import { NextRequest, NextResponse } from 'next/server'
 
+interface CachedAudio {
+  buffer: Buffer
+  contentType: string
+  expiresAt: number
+}
+
+const audioCache = new Map<string, CachedAudio>()
+const AUDIO_CACHE_TTL_MS = 5 * 60 * 1000 // 5 minutes
+const MAX_CACHE_ENTRIES = 30
+
+function getCachedAudio(url: string): CachedAudio | null {
+  const entry = audioCache.get(url)
+  if (!entry) return null
+  if (Date.now() > entry.expiresAt) {
+    audioCache.delete(url)
+    return null
+  }
+  return entry
+}
+
+function setCachedAudio(url: string, buffer: Buffer, contentType: string) {
+  if (audioCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = audioCache.keys().next().value
+    if (oldestKey) audioCache.delete(oldestKey)
+  }
+  audioCache.set(url, {
+    buffer,
+    contentType,
+    expiresAt: Date.now() + AUDIO_CACHE_TTL_MS,
+  })
+}
+
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url)
@@ -9,7 +41,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Missing parameter: url' }, { status: 400 })
     }
 
-    // SSRF protection: only allow HTTPS streaming from Plivo (including regional subdomains like aps1.media.plivo.com) or legacy Vobiz media domains
+    // SSRF protection: only allow HTTPS streaming from Plivo or Vobiz media domains
     let parsedUrl: URL
     try {
       parsedUrl = new URL(url)
@@ -23,61 +55,88 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid media URL domain' }, { status: 400 })
     }
 
-    console.log(`[API/Voice/Recordings/Play] Proxying: ${url}`)
+    let cached = getCachedAudio(url)
 
-    // Forward Range header from browser so audio scrubbing works
+    if (!cached) {
+      const plivoId = process.env.PLIVO_AUTH_ID || ''
+      const plivoToken = process.env.PLIVO_AUTH_TOKEN || ''
+      const authHeaders: Record<string, string> = isPlivoMedia
+        ? (plivoId && plivoToken
+            ? { Authorization: 'Basic ' + Buffer.from(`${plivoId}:${plivoToken}`).toString('base64') }
+            : {})
+        : {
+            'X-Auth-ID': process.env.VOBIZ_AUTH_ID || 'MA_937EKWJ9',
+            'X-Auth-Token':
+              process.env.VOBIZ_AUTH_TOKEN ||
+              'rxkkt1fCSffzmiXybX0aN3BoD229NrKuSLa10IXQ3qGIhCW6PtigpByD6kmZZAoh',
+          }
+
+      const response = await fetch(url, {
+        method: 'GET',
+        headers: authHeaders,
+      })
+
+      if (!response.ok) {
+        const errText = await response.text().catch(() => '')
+        console.error(`[API/Voice/Recordings/Play] Upstream error ${response.status}: ${errText}`)
+        return NextResponse.json(
+          { error: `Media server returned ${response.status}` },
+          { status: response.status }
+        )
+      }
+
+      const arrayBuf = await response.arrayBuffer()
+      const buffer = Buffer.from(arrayBuf)
+      const contentType = response.headers.get('content-type') || 'audio/mpeg'
+      setCachedAudio(url, buffer, contentType)
+      cached = { buffer, contentType, expiresAt: Date.now() + AUDIO_CACHE_TTL_MS }
+    }
+
+    const totalLength = cached.buffer.length
     const rangeHeader = req.headers.get('range')
 
-    const plivoId = process.env.PLIVO_AUTH_ID || ''
-    const plivoToken = process.env.PLIVO_AUTH_TOKEN || ''
-    const authHeaders: Record<string, string> = isPlivoMedia
-      ? (plivoId && plivoToken
-          ? { Authorization: 'Basic ' + Buffer.from(`${plivoId}:${plivoToken}`).toString('base64') }
-          : {})
-      : {
-          'X-Auth-ID': process.env.VOBIZ_AUTH_ID || 'MA_937EKWJ9',
-          'X-Auth-Token':
-            process.env.VOBIZ_AUTH_TOKEN ||
-            'rxkkt1fCSffzmiXybX0aN3BoD229NrKuSLa10IXQ3qGIhCW6PtigpByD6kmZZAoh',
-        }
-
-    // Fetch the call recording with provider credentials
-    const response = await fetch(url, {
-      method: 'GET',
-      headers: {
-        ...authHeaders,
-        ...(rangeHeader ? { Range: rangeHeader } : {})
+    if (rangeHeader) {
+      const match = rangeHeader.match(/bytes=(\d*)-(\d*)/)
+      if (!match) {
+        return new NextResponse(null, {
+          status: 416,
+          headers: { 'Content-Range': `bytes */${totalLength}` },
+        })
       }
-    })
 
-    if (!response.ok && response.status !== 206) {
-      const errText = await response.text().catch(() => '')
-      console.error(`[API/Voice/Recordings/Play] Vobiz error ${response.status}: ${errText}`)
-      return NextResponse.json(
-        { error: `Vobiz server returned ${response.status}` },
-        { status: response.status }
-      )
+      const start = match[1] ? parseInt(match[1], 10) : 0
+      const end = match[2] ? Math.min(parseInt(match[2], 10), totalLength - 1) : totalLength - 1
+
+      if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= totalLength) {
+        return new NextResponse(null, {
+          status: 416,
+          headers: { 'Content-Range': `bytes */${totalLength}` },
+        })
+      }
+
+      const chunk = cached.buffer.subarray(start, end + 1)
+      return new NextResponse(new Uint8Array(chunk), {
+        status: 206,
+        headers: {
+          'Content-Type': cached.contentType,
+          'Content-Length': String(chunk.length),
+          'Content-Range': `bytes ${start}-${end}/${totalLength}`,
+          'Accept-Ranges': 'bytes',
+          'Cache-Control': 'public, max-age=300',
+          'Access-Control-Allow-Origin': '*',
+        },
+      })
     }
 
-    const contentType = response.headers.get('content-type') || 'audio/mpeg'
-    const contentLength = response.headers.get('content-length')
-    const contentRange = response.headers.get('content-range')
-    const acceptRanges = response.headers.get('accept-ranges') || 'bytes'
-
-    const responseHeaders: Record<string, string> = {
-      'Content-Type': contentType,
-      'Accept-Ranges': acceptRanges,
-      'Cache-Control': 'no-store',
-      // Allow browser audio player to work cross-origin
-      'Access-Control-Allow-Origin': '*',
-    }
-
-    if (contentLength) responseHeaders['Content-Length'] = contentLength
-    if (contentRange) responseHeaders['Content-Range'] = contentRange
-
-    return new Response(response.body, {
-      status: response.status,
-      headers: responseHeaders
+    return new NextResponse(new Uint8Array(cached.buffer), {
+      status: 200,
+      headers: {
+        'Content-Type': cached.contentType,
+        'Content-Length': String(totalLength),
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': 'public, max-age=300',
+        'Access-Control-Allow-Origin': '*',
+      },
     })
   } catch (err: any) {
     console.error('[API/Voice/Recordings/Play] Proxy error:', err)
