@@ -11,9 +11,7 @@ import { useOrg } from '@/contexts/OrgContext'
 import { supabase } from '@/lib/supabaseClient'
 import {
   isThyrocareOrg,
-  THYROCARE_CITIES,
   getDefaultBotSettings,
-  getPlanLabel,
   suggestMappingFromAdText,
   type ThyrocareAdMapping,
   type ThyrocareUnmappedAd,
@@ -352,8 +350,19 @@ export default function ThyrocareAdMappingsPage() {
       const token = await getToken()
       const method = draft.id ? 'PUT' : 'POST'
       const payload = draft.id
-        ? { ...draft, ad_id: parsedDraftAdIds[0] }
-        : { ...draft, ad_ids: parsedDraftAdIds, ad_id: parsedDraftAdIds[0] }
+        ? { id: draft.id, ad_id: parsedDraftAdIds[0], label: draft.label, image_url: draft.image_url }
+        : {
+            ad_ids: parsedDraftAdIds,
+            ad_id: parsedDraftAdIds[0],
+            label: draft.label,
+            image_url: draft.image_url,
+            plan_id: draft.plan_id,
+            city: draft.city || 'All',
+            price_override: draft.price_override || null,
+            test_count_override: draft.test_count_override || null,
+            welcome_caption: draft.welcome_caption || null,
+            is_active: true,
+          }
       const res = await fetch('/api/thyrocare/ad-mappings', {
         method,
         headers: {
@@ -1367,107 +1376,55 @@ export default function ThyrocareAdMappingsPage() {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-5 space-y-3.5 max-h-[75vh] overflow-y-auto">
-              <div className="space-y-3">
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="block text-[10px] font-bold uppercase text-slate-500">
-                      {draft.id ? 'Meta Ad ID (source_id) *' : 'Meta Ad ID(s) — one or multiple *'}
-                    </label>
-                    {!draft.id && parsedDraftAdIds.length > 0 && (
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-                        {parsedDraftAdIds.length} Ad ID{parsedDraftAdIds.length === 1 ? '' : 's'} ready
-                      </span>
-                    )}
-                  </div>
-                  {draft.id ? (
-                    <input
-                      required
-                      value={draft.ad_id}
-                      onChange={e => setDraft(prev => ({ ...prev, ad_id: e.target.value }))}
-                      placeholder="e.g. 120253437616170065"
-                      className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono"
-                    />
-                  ) : (
-                    <>
-                      <textarea
-                        required
-                        rows={3}
-                        value={draft.ad_id}
-                        onChange={e => setDraft(prev => ({ ...prev, ad_id: e.target.value }))}
-                        placeholder={'Paste 1 or multiple Ad IDs (comma, space, or new line separated)\n120253437616170065\n120253437623700065, 120253437580820065'}
-                        className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono"
-                      />
-                      <p className="text-[10px] text-slate-500 mt-1">
-                        Every Ad ID listed here will map to the <strong>same image, plan, city, and price</strong>.
-                      </p>
-                    </>
-                  )}
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Label / Campaign Name</label>
-                  <input
-                    value={draft.label}
-                    onChange={e => setDraft(prev => ({ ...prev, label: e.target.value }))}
-                    placeholder="e.g. Ahmedabad ₹999 Jan Reel"
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Target Plan *</label>
-                  <select
-                    value={draft.plan_id}
-                    onChange={e => setDraft(prev => ({ ...prev, plan_id: Number(e.target.value) as ThyrocarePlanId }))}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold"
-                  >
-                    <option value={0}>Show 3-Plan Choice Menu</option>
-                    <option value={1}>{getPlanLabel(1, settings.plan_catalog)}</option>
-                    <option value={2}>{getPlanLabel(2, settings.plan_catalog)}</option>
-                    <option value={3}>{getPlanLabel(3, settings.plan_catalog)}</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">City</label>
-                  <select
-                    value={draft.city}
-                    onChange={e => setDraft(prev => ({ ...prev, city: e.target.value }))}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold"
-                  >
-                    {THYROCARE_CITIES.map(c => (
-                      <option key={c} value={c}>{c}</option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Price Override (₹)</label>
-                  <input
-                    type="number"
-                    placeholder="Use plan default"
-                    value={draft.price_override}
-                    onChange={e => setDraft(prev => ({ ...prev, price_override: e.target.value }))}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Test Count Override</label>
-                  <input
-                    type="number"
-                    placeholder="e.g. 72 or 74"
-                    value={draft.test_count_override}
-                    onChange={e => setDraft(prev => ({ ...prev, test_count_override: e.target.value }))}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"
-                  />
-                </div>
+            <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Name</label>
+                <input
+                  value={draft.label}
+                  onChange={e => setDraft(prev => ({ ...prev, label: e.target.value }))}
+                  placeholder="e.g. Ahmedabad ₹999 Jan Reel"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"
+                />
               </div>
 
               <div>
-                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Brochure Image (Upload or URL)</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-[10px] font-bold uppercase text-slate-500">
+                    {draft.id ? 'Ad ID *' : 'Ad ID(s) *'}
+                  </label>
+                  {!draft.id && parsedDraftAdIds.length > 0 && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+                      {parsedDraftAdIds.length} Ad ID{parsedDraftAdIds.length === 1 ? '' : 's'}
+                    </span>
+                  )}
+                </div>
+                {draft.id ? (
+                  <input
+                    required
+                    value={draft.ad_id}
+                    onChange={e => setDraft(prev => ({ ...prev, ad_id: e.target.value }))}
+                    placeholder="e.g. 120253437616170065"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono"
+                  />
+                ) : (
+                  <>
+                    <textarea
+                      required
+                      rows={3}
+                      value={draft.ad_id}
+                      onChange={e => setDraft(prev => ({ ...prev, ad_id: e.target.value }))}
+                      placeholder={'Paste 1 or multiple Ad IDs (comma, space, or new line separated)\n120253437616170065\n120253437623700065, 120253437580820065'}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono"
+                    />
+                    <p className="text-[10px] text-slate-500 mt-1">
+                      All Ad IDs entered here will share this same image.
+                    </p>
+                  </>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Image</label>
                 <div className="flex gap-2">
                   <input
                     value={draft.image_url}
@@ -1487,9 +1444,9 @@ export default function ThyrocareAdMappingsPage() {
                   <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleModalImageUpload} />
                 </div>
                 {draft.image_url && (
-                  <div className="mt-2 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 max-h-40 flex items-center justify-center">
+                  <div className="mt-2 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 max-h-48 flex items-center justify-center">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={draft.image_url} alt="Preview" className="max-h-40 object-contain" />
+                    <img src={draft.image_url} alt="Preview" className="max-h-48 object-contain" />
                   </div>
                 )}
                 {existingImageUrls.length > 0 && (
@@ -1516,27 +1473,6 @@ export default function ThyrocareAdMappingsPage() {
                   </div>
                 )}
               </div>
-
-              <div>
-                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Optional Welcome Caption</label>
-                <textarea
-                  rows={2}
-                  value={draft.welcome_caption}
-                  onChange={e => setDraft(prev => ({ ...prev, welcome_caption: e.target.value }))}
-                  placeholder="Leave blank for standard ThyroCare greeting..."
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"
-                />
-              </div>
-
-              <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={draft.is_active}
-                  onChange={e => setDraft(prev => ({ ...prev, is_active: e.target.checked }))}
-                  className="w-4 h-4 accent-emerald-600"
-                />
-                Active (live immediately for incoming WhatsApp ad clicks)
-              </label>
             </div>
             <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2 bg-slate-50 dark:bg-slate-900/80">
               <button
