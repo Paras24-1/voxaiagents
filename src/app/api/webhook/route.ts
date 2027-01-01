@@ -333,39 +333,56 @@ export async function POST(req: NextRequest) {
 
           // If we have a lookaside URL or mediaId, convert to permanent Supabase Storage URL
           if (mediaId || (parsedMediaUrl && (parsedMediaUrl.includes('lookaside') || parsedMediaUrl.includes('fbsbx')))) {
+            let savedToStorage = false
+            const isLookaside = (u: string) => u.includes('lookaside') || u.includes('fbsbx')
+            const UA_HEADER = { 'User-Agent': 'Mozilla/5.0 (compatible; VoxAI-Webhook/1.0)' }
+
             for (const token of tokensToTry) {
               try {
-                let downloadTargetUrl: string | null = null
+                const candidateUrls: string[] = []
                 let mimeType = 'application/octet-stream'
 
-                if (parsedMediaUrl && (parsedMediaUrl.includes('lookaside') || parsedMediaUrl.includes('fbsbx'))) {
-                  downloadTargetUrl = parsedMediaUrl
-                } else if (mediaId) {
-                  const metaRes = await fetch(`https://graph.facebook.com/v20.0/${mediaId}`, {
-                    headers: { 'Authorization': `Bearer ${token}` }
-                  })
-                  if (metaRes.ok) {
-                    const metaData = await metaRes.json()
-                    downloadTargetUrl = metaData.url || null
-                    if (metaData.mime_type) mimeType = metaData.mime_type
+                // Prefer fresh authenticated download URL from Graph API when mediaId is present
+                if (mediaId) {
+                  try {
+                    const metaRes = await fetch(`https://graph.facebook.com/v20.0/${mediaId}`, {
+                      headers: { 'Authorization': `Bearer ${token}`, ...UA_HEADER }
+                    })
+                    if (metaRes.ok) {
+                      const metaData = await metaRes.json()
+                      if (metaData.url) candidateUrls.push(metaData.url)
+                      if (metaData.mime_type) mimeType = metaData.mime_type
+                    }
+                  } catch (metaErr) {
+                    console.warn('[webhook] Graph mediaId lookup error:', metaErr)
                   }
                 }
 
-                if (downloadTargetUrl) {
+                // Fallback to direct lookaside URL from payload if present and not already queued
+                if (parsedMediaUrl && isLookaside(parsedMediaUrl) && !candidateUrls.includes(parsedMediaUrl)) {
+                  candidateUrls.push(parsedMediaUrl)
+                }
+
+                for (const downloadTargetUrl of candidateUrls) {
                   let mediaRes = await fetch(downloadTargetUrl, {
-                    headers: { 'Authorization': `Bearer ${token}` }
+                    headers: { 'Authorization': `Bearer ${token}`, ...UA_HEADER },
+                    redirect: 'follow'
                   })
-                  if (!mediaRes.ok && (downloadTargetUrl.includes('lookaside') || downloadTargetUrl.includes('fbsbx'))) {
-                    const paramUrl = downloadTargetUrl.includes('?') 
-                      ? `${downloadTargetUrl}&access_token=${token}` 
+                  if (!mediaRes.ok && isLookaside(downloadTargetUrl)) {
+                    const paramUrl = downloadTargetUrl.includes('?')
+                      ? `${downloadTargetUrl}&access_token=${token}`
                       : `${downloadTargetUrl}?access_token=${token}`
-                    mediaRes = await fetch(paramUrl)
+                    mediaRes = await fetch(paramUrl, {
+                      headers: UA_HEADER,
+                      redirect: 'follow'
+                    })
                   }
                   if (mediaRes.ok) {
                     const buffer = await mediaRes.arrayBuffer()
+                    if (buffer.byteLength === 0) continue
                     const ext = msg.type === 'audio' ? 'ogg' : msg.type === 'image' ? 'jpg' : msg.type === 'video' ? 'mp4' : 'pdf'
                     const fileName = `${orgId}/${Date.now()}-${mediaId || 'media'}.${ext}`
-                    
+
                     let { data: uploadData, error: uploadError } = await supabaseAdmin.storage
                       .from('chat-media')
                       .upload(fileName, buffer, {
@@ -384,19 +401,28 @@ export async function POST(req: NextRequest) {
                       uploadData = retryUpload.data
                       uploadError = retryUpload.error
                     }
-                      
+
                     if (!uploadError && uploadData) {
                       const { data: publicUrlData } = supabaseAdmin.storage
                         .from('chat-media')
                         .getPublicUrl(fileName)
                       parsedMediaUrl = publicUrlData.publicUrl
+                      savedToStorage = true
                       break
                     }
+                  } else {
+                    console.warn(`[webhook] Media fetch HTTP ${mediaRes.status} | org=${orgId} | type=${msg.type} | mediaId=${mediaId || 'none'}`)
                   }
                 }
+
+                if (savedToStorage) break
               } catch (mediaErr) {
                 console.error('[webhook] Media Download Attempt Error:', mediaErr)
               }
+            }
+
+            if (!savedToStorage) {
+              console.warn(`[webhook] Failed to persist media to chat-media | org=${orgId} | type=${msg.type} | mediaId=${mediaId || 'none'} | tokens=${tokensToTry.length}`)
             }
           }
         } else {
