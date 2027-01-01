@@ -90,28 +90,28 @@ export const THYROCARE_CITIES = [
 
 export const DEFAULT_PLAN_CATALOG: ThyrocarePlanCatalog = {
   '1': {
-    name: 'Full Body CheckUp',
+    name: 'Full Body Checkup',
     price: 999,
     tests: 74,
     bundle2: null,
     bundle3: null,
-    image_url: 'https://api.voxaiagents.com/storage/v1/object/public/thyrocare-media/whatsapp-2026-10-26-11-30-52.jpeg',
+    image_url: 'https://www.voxaiagents.com/thyrocare-plans/full-body-checkup-999-74.jpg',
   },
   '2': {
-    name: 'Complete Health Checkup With Vitamins',
-    price: 1499,
+    name: 'Complete Profile',
+    price: 1399,
     tests: 122,
-    bundle2: 2700,
-    bundle3: 3999,
-    image_url: 'https://api.voxaiagents.com/storage/v1/object/public/thyrocare-media/2nd-project.jpeg',
+    bundle2: null,
+    bundle3: null,
+    image_url: 'https://www.voxaiagents.com/thyrocare-plans/complete-profile-1399-122.jpg',
   },
   '3': {
-    name: 'Executive Full Body Checkup',
-    price: 1599,
+    name: 'Executive Profile',
+    price: 1399,
     tests: 128,
-    bundle2: 2999,
-    bundle3: 4499,
-    image_url: 'https://api.voxaiagents.com/storage/v1/object/public/thyrocare-media/3rd.jpeg',
+    bundle2: 2699,
+    bundle3: null,
+    image_url: 'https://www.voxaiagents.com/thyrocare-plans/executive-profile-1399-128.jpg',
   },
 }
 
@@ -240,13 +240,17 @@ export function suggestMappingFromAdText(ad: Pick<ThyrocareUnmappedAd, 'headline
   let price_override: number | null = null
   let test_count_override: number | null = null
 
-  if (/1599|1,599|executive|128\s*test/.test(txt)) {
+  if (/executive|128\s*test/.test(txt)) {
     plan_id = 3
-    price_override = 1599
+    price_override = 1399
     test_count_override = 128
-  } else if (/1499|1,499|vitamin|122\s*test/.test(txt)) {
+  } else if (/complete\s*profile|122\s*test/.test(txt)) {
     plan_id = 2
-    price_override = 1499
+    price_override = 1399
+    test_count_override = 122
+  } else if (/1399|1,399/.test(txt)) {
+    plan_id = 2
+    price_override = 1399
     test_count_override = 122
   } else if (/999|72\s*test|74\s*test|73\s*test/.test(txt)) {
     plan_id = 1

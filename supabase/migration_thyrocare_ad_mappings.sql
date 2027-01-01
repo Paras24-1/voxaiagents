@@ -316,28 +316,28 @@ BEGIN
     'menu',
     '{
       "1": {
-        "name": "Full Body CheckUp",
+        "name": "Full Body Checkup",
         "price": 999,
         "tests": 74,
         "bundle2": null,
         "bundle3": null,
-        "image_url": "https://api.voxaiagents.com/storage/v1/object/public/thyrocare-media/whatsapp-2026-10-26-11-30-52.jpeg"
+        "image_url": "https://www.voxaiagents.com/thyrocare-plans/full-body-checkup-999-74.jpg"
       },
       "2": {
-        "name": "Complete Health Checkup With Vitamins",
-        "price": 1499,
+        "name": "Complete Profile",
+        "price": 1399,
         "tests": 122,
-        "bundle2": 2700,
-        "bundle3": 3999,
-        "image_url": "https://api.voxaiagents.com/storage/v1/object/public/thyrocare-media/2nd-project.jpeg"
+        "bundle2": null,
+        "bundle3": null,
+        "image_url": "https://www.voxaiagents.com/thyrocare-plans/complete-profile-1399-122.jpg"
       },
       "3": {
-        "name": "Executive Full Body Checkup",
-        "price": 1599,
+        "name": "Executive Profile",
+        "price": 1399,
         "tests": 128,
-        "bundle2": 2999,
-        "bundle3": 4499,
-        "image_url": "https://api.voxaiagents.com/storage/v1/object/public/thyrocare-media/3rd.jpeg"
+        "bundle2": 2699,
+        "bundle3": null,
+        "image_url": "https://www.voxaiagents.com/thyrocare-plans/executive-profile-1399-128.jpg"
       }
     }'::jsonb,
     TRUE,
@@ -383,7 +383,7 @@ BEGIN
     (v_org_id, '120252808150060065', 'Rajkot ₹999', 1, 'Rajkot', 999, 74, 'https://api.voxaiagents.com/storage/v1/object/public/thyrocare-media/rajkot-1st.jpeg', TRUE),
     (v_org_id, '120252807825540065', 'Vadodara ₹999', 1, 'Vadodara', 999, 74, 'https://api.voxaiagents.com/storage/v1/object/public/thyrocare-media/vadodra-1st.jpeg', TRUE),
     (v_org_id, '120252808077490065', 'Surat ₹999', 1, 'Surat', 999, 74, 'https://api.voxaiagents.com/storage/v1/object/public/thyrocare-media/surat-1st.jpeg', TRUE),
-    -- Executive ₹1,599 ad
-    (v_org_id, '120253350305660065', 'Executive Full Body — 128 Tests ₹1,599', 3, 'All', 1599, 128, 'https://api.voxaiagents.com/storage/v1/object/public/thyrocare-media/executive-profile-128-tests.jpg', TRUE)
+    -- Executive Profile ₹1,399 ad (2 persons ₹2,699)
+    (v_org_id, '120253350305660065', 'Executive Profile — 128 Tests ₹1,399', 3, 'All', 1399, 128, 'https://www.voxaiagents.com/thyrocare-plans/executive-profile-1399-128.jpg', TRUE)
   ON CONFLICT (org_id, ad_id) DO NOTHING;
 END $$;
