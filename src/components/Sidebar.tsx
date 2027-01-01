@@ -401,19 +401,17 @@ export default function Sidebar() {
             <span>{isDark ? 'Light Mode' : 'Dark Mode'}</span>
           </button>
 
-          {/* Settings Trigger */}
-          {isAdmin && (
-            <button
-              onClick={() => {
-                closeSidebar()
-                setShowSettings(true)
-              }}
-              className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-semibold text-slate-300 hover:bg-slate-800 transition-colors"
-            >
-              <Settings className="w-4 h-4 text-slate-400" />
-              <span>Settings</span>
-            </button>
-          )}
+          {/* Settings Trigger (Available to all users for Change Password; admins see org settings too) */}
+          <button
+            onClick={() => {
+              closeSidebar()
+              setShowSettings(true)
+            }}
+            className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-semibold text-slate-300 hover:bg-slate-800 transition-colors"
+          >
+            <Settings className="w-4 h-4 text-slate-400" />
+            <span>Settings</span>
+          </button>
 
           {/* Privacy Policy */}
           <Link

@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { X, Settings, Database, Cpu, User, Mail, Shield, Save, RefreshCw, Key, Bot, CheckCircle2, Smartphone, Sparkles, Copy, Check } from 'lucide-react'
+import { X, Settings, Database, Cpu, User, Mail, Shield, Save, RefreshCw, Key, Bot, CheckCircle2, Smartphone, Sparkles, Copy, Check, Eye, EyeOff, Lock } from 'lucide-react'
 import { supabase } from '@/lib/supabaseClient'
 import { useOrg } from '@/contexts/OrgContext'
 
@@ -42,6 +42,65 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
   const [copiedOrgId, setCopiedOrgId] = useState(false)
   const [copiedSlug, setCopiedSlug] = useState(false)
 
+  // Change Password states (available to all authenticated users)
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [showCurrentPw, setShowCurrentPw] = useState(false)
+  const [showNewPw, setShowNewPw] = useState(false)
+  const [changingPassword, setChangingPassword] = useState(false)
+  const [pwError, setPwError] = useState('')
+  const [pwSuccess, setPwSuccess] = useState('')
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setPwError('')
+    setPwSuccess('')
+
+    if (!currentPassword) {
+      setPwError('Please enter your current password.')
+      return
+    }
+    if (newPassword.length < 8) {
+      setPwError('New password must be at least 8 characters long.')
+      return
+    }
+    if (newPassword !== confirmPassword) {
+      setPwError('New password and confirmation do not match.')
+      return
+    }
+    if (currentPassword === newPassword) {
+      setPwError('New password must be different from your current password.')
+      return
+    }
+
+    setChangingPassword(true)
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      const res = await fetch('/api/account/change-password', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(session?.access_token ? { 'Authorization': `Bearer ${session.access_token}` } : {})
+        },
+        body: JSON.stringify({ currentPassword, newPassword, confirmPassword })
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(json?.error || 'Failed to update password.')
+      }
+      setPwSuccess('Password updated successfully! Use your new password next time you log in.')
+      setCurrentPassword('')
+      setNewPassword('')
+      setConfirmPassword('')
+      setTimeout(() => setPwSuccess(''), 6000)
+    } catch (err: any) {
+      setPwError(err?.message || 'Failed to update password.')
+    } finally {
+      setChangingPassword(false)
+    }
+  }
+
   const handleCopyOrgId = () => {
     const id = org?.id || profile?.org_id
     if (!id) return
@@ -76,6 +135,10 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     setMounted(true)
+    if (!isAdmin) {
+      setLoading(false)
+      return
+    }
     const fetchSettings = async () => {
       try {
         const { data: { session } } = await supabase.auth.getSession()
@@ -392,6 +455,102 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
               )}
             </div>
           </div>
+
+          {/* Section 1.5: Change Password (Available to all users) */}
+          <form onSubmit={handleChangePassword} className="p-4 bg-slate-950 rounded-2xl border border-slate-800 space-y-3.5">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 rounded-xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                <Lock className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-white">Change Password</h3>
+                <p className="text-[11px] text-slate-400">Update your account login password (minimum 8 characters)</p>
+              </div>
+            </div>
+
+            {pwError && (
+              <div className="p-2.5 bg-red-500/10 border border-red-500/30 rounded-xl text-xs text-red-400">
+                {pwError}
+              </div>
+            )}
+            {pwSuccess && (
+              <div className="p-2.5 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-xs text-emerald-400 flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{pwSuccess}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-400 mb-1">Current Password</label>
+                <div className="relative">
+                  <input
+                    type={showCurrentPw ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    value={currentPassword}
+                    onChange={e => setCurrentPassword(e.target.value)}
+                    placeholder="Enter current"
+                    className="w-full px-3 py-2 pr-9 text-xs text-white bg-slate-900 rounded-xl border border-slate-800 focus:outline-none focus:border-emerald-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowCurrentPw(v => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300"
+                    tabIndex={-1}
+                    aria-label="Toggle current password visibility"
+                  >
+                    {showCurrentPw ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-400 mb-1">New Password</label>
+                <div className="relative">
+                  <input
+                    type={showNewPw ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={e => setNewPassword(e.target.value)}
+                    placeholder="Min. 8 chars"
+                    className="w-full px-3 py-2 pr-9 text-xs text-white bg-slate-900 rounded-xl border border-slate-800 focus:outline-none focus:border-emerald-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPw(v => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300"
+                    tabIndex={-1}
+                    aria-label="Toggle new password visibility"
+                  >
+                    {showNewPw ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-400 mb-1">Confirm New Password</label>
+                <input
+                  type={showNewPw ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={e => setConfirmPassword(e.target.value)}
+                  placeholder="Re-enter new"
+                  className="w-full px-3 py-2 text-xs text-white bg-slate-900 rounded-xl border border-slate-800 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={changingPassword}
+                className="px-4 py-2 text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-xl flex items-center gap-2 transition-all disabled:opacity-50"
+              >
+                {changingPassword ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Key className="w-3.5 h-3.5" />}
+                <span>{changingPassword ? 'Updating...' : 'Update Password'}</span>
+              </button>
+            </div>
+          </form>
 
           {/* Section 2: Organization Settings (Admins/Owners only) */}
           {loading ? (
