@@ -266,6 +266,24 @@ GRANT EXECUTE ON FUNCTION thyrocare_record_unmapped_ad(UUID, TEXT, TEXT, TEXT, T
 GRANT EXECUTE ON FUNCTION thyrocare_claim_message(UUID, TEXT, TEXT, TEXT) TO service_role;
 
 -- ----------------------------------------------------------------------------
+-- 5b. Explicit table privileges (required on self-hosted Hostinger Supabase)
+-- ----------------------------------------------------------------------------
+GRANT USAGE ON SCHEMA public TO authenticated, service_role;
+
+GRANT ALL ON TABLE thyrocare_ad_mappings TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE thyrocare_ad_mappings TO authenticated;
+
+GRANT ALL ON TABLE thyrocare_unmapped_ads TO service_role;
+GRANT SELECT, UPDATE, DELETE ON TABLE thyrocare_unmapped_ads TO authenticated;
+
+GRANT ALL ON TABLE thyrocare_bot_settings TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE thyrocare_bot_settings TO authenticated;
+
+GRANT ALL ON TABLE thyrocare_inbound_dedupe TO service_role;
+
+NOTIFY pgrst, 'reload schema';
+
+-- ----------------------------------------------------------------------------
 -- 6. Seed ONLY for ThyroCare org (idempotent: ON CONFLICT DO NOTHING)
 --    Fixes the known ₹999 ads that previously mis-mapped to Executive ₹1,599!
 -- ----------------------------------------------------------------------------
