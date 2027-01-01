@@ -505,7 +505,7 @@ export default function ConversationList({ selectedId, onSelect, onDelete }: Pro
               }}
               className="text-[10px] font-bold px-2 py-1 rounded-lg bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 border border-gray-200 dark:border-gray-700 whitespace-nowrap hover:bg-gray-100"
             >
-              All ({conversations.length})
+              All ({typeof totalCount === 'number' ? totalCount.toLocaleString() : conversations.length})
             </button>
             {selectedConvIds.size > 0 && (
               <button
