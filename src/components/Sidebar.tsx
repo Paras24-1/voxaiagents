@@ -6,13 +6,14 @@ import { useRouter, usePathname } from 'next/navigation'
 import Link from 'next/link'
 import { useOrg } from '@/contexts/OrgContext'
 import { isOsmoRo2Org } from '@/lib/osmoPhonebooks'
+import { isThyrocareOrg } from '@/lib/thyrocareConfig'
 import { useTheme } from 'next-themes'
 import AdminPanel from '@/components/admin/AdminPanel'
 import SettingsPanel from '@/components/admin/SettingsPanel'
 import { supabase } from '@/lib/supabaseClient'
 import { 
   Menu, X, BarChart2, MessageSquare, Calendar, Users, 
-  Send, Sun, Moon, Settings, LogOut, Package, PhoneCall, ShoppingBag, Mail, Shield, MessageCircle, Globe, GitBranch, Brain, Sparkles, Megaphone, Share2, Trash2, ClipboardList
+  Send, Sun, Moon, Settings, LogOut, Package, PhoneCall, ShoppingBag, Mail, Shield, MessageCircle, Globe, GitBranch, Brain, Sparkles, Megaphone, Share2, Trash2, ClipboardList, Layers
 } from 'lucide-react'
 
 export default function Sidebar() {
@@ -122,6 +123,7 @@ export default function Sidebar() {
 
   const isVoiceOnly = Boolean(org?.voice_only)
   const showEmployeeLog = isOsmoRo2Org(org, profile?.email)
+  const showThyrocareAdMappings = isThyrocareOrg(org)
 
   const navItems = [
     {
@@ -213,6 +215,12 @@ export default function Sidebar() {
       href: '/employee-log',
       icon: ClipboardList,
       visible: showEmployeeLog
+    },
+    {
+      name: 'Ad Mappings',
+      href: '/ad-mappings',
+      icon: Layers,
+      visible: !isVoiceOnly && showThyrocareAdMappings
     },
     {
       name: 'Products',
