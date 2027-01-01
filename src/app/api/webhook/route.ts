@@ -259,6 +259,82 @@ export async function POST(req: NextRequest) {
           parsedMessage = mediaObj?.caption || (echo.type === 'document' && mediaObj?.filename ? `[Document: ${mediaObj.filename}]` : `[Sent ${echo.type}]`)
           const directMediaUrl = mediaObj?.url || mediaObj?.link || mediaObj?.media_url
           if (directMediaUrl) parsedMediaUrl = directMediaUrl
+
+          // Persist outgoing echo media permanently into chat-media so lookaside URLs never expire!
+          const echoMediaId = mediaObj?.id || null
+          const echoTokens = Array.from(new Set([
+            tokenFromReq,
+            orgSettings?.whatsapp_token,
+            process.env.WHATSAPP_TOKEN,
+            process.env.WHATSAPP_API_TOKEN,
+            process.env.META_ACCESS_TOKEN,
+            process.env.SYSTEM_META_TOKEN,
+          ].filter((t): t is string => typeof t === 'string' && t.trim().length > 20 && /^[\x20-\x7E]+$/.test(t))))
+
+          if (echoMediaId || (parsedMediaUrl && (parsedMediaUrl.includes('lookaside') || parsedMediaUrl.includes('fbsbx')))) {
+            let savedEcho = false
+            const isLookaside = (u: string) => u.includes('lookaside') || u.includes('fbsbx')
+            const UA_HEADER = { 'User-Agent': 'Mozilla/5.0 (compatible; VoxAI-Webhook/1.0)' }
+            for (const token of echoTokens) {
+              try {
+                const candidateUrls: string[] = []
+                let mimeType = 'application/octet-stream'
+                if (echoMediaId) {
+                  try {
+                    const metaRes = await fetch(`https://graph.facebook.com/v20.0/${echoMediaId}`, {
+                      headers: { 'Authorization': `Bearer ${token}`, ...UA_HEADER }
+                    })
+                    if (metaRes.ok) {
+                      const metaData = await metaRes.json()
+                      if (metaData.url) candidateUrls.push(metaData.url)
+                      if (metaData.mime_type) mimeType = metaData.mime_type
+                    }
+                  } catch {}
+                }
+                if (parsedMediaUrl && isLookaside(parsedMediaUrl) && !candidateUrls.includes(parsedMediaUrl)) {
+                  candidateUrls.push(parsedMediaUrl)
+                }
+                for (const downloadTargetUrl of candidateUrls) {
+                  let mediaRes = await fetch(downloadTargetUrl, {
+                    headers: { 'Authorization': `Bearer ${token}`, ...UA_HEADER },
+                    redirect: 'follow'
+                  })
+                  if (!mediaRes.ok && isLookaside(downloadTargetUrl)) {
+                    const paramUrl = downloadTargetUrl.includes('?')
+                      ? `${downloadTargetUrl}&access_token=${token}`
+                      : `${downloadTargetUrl}?access_token=${token}`
+                    mediaRes = await fetch(paramUrl, { headers: UA_HEADER, redirect: 'follow' })
+                  }
+                  if (mediaRes.ok) {
+                    const buffer = await mediaRes.arrayBuffer()
+                    if (buffer.byteLength === 0) continue
+                    const ext = echo.type === 'audio' ? 'ogg' : echo.type === 'image' ? 'jpg' : echo.type === 'video' ? 'mp4' : echo.type === 'sticker' ? 'webp' : 'pdf'
+                    const fileName = `${orgId}/${Date.now()}-${echoMediaId || 'echo'}.${ext}`
+                    const { data: uploadData, error: uploadError } = await supabaseAdmin.storage
+                      .from('chat-media')
+                      .upload(fileName, buffer, {
+                        contentType: mediaRes.headers.get('content-type') || mimeType,
+                        upsert: true
+                      })
+                    if (!uploadError && uploadData) {
+                      const { data: publicUrlData } = supabaseAdmin.storage
+                        .from('chat-media')
+                        .getPublicUrl(fileName)
+                      parsedMediaUrl = publicUrlData.publicUrl
+                      savedEcho = true
+                      break
+                    }
+                  }
+                }
+                if (savedEcho) break
+              } catch (echoErr) {
+                console.error('[webhook:smb_echo] Media Download Error:', echoErr)
+              }
+            }
+            if (!savedEcho) {
+              console.warn(`[webhook:smb_echo] Failed to persist outgoing media | org=${orgId} | type=${echo.type} | mediaId=${echoMediaId || 'none'}`)
+            }
+          }
         } else if (echo.type === 'location') {
           const loc = echo.location
           const locDetails = loc?.name || loc?.address || (loc?.latitude && loc?.longitude ? `${loc.latitude}, ${loc.longitude}` : '')

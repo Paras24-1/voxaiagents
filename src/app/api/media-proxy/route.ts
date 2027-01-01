@@ -62,16 +62,23 @@ export async function GET(req: NextRequest) {
         })
       }
 
-      for (const token of Array.from(new Set(tokensToTry))) {
+      for (const token of Array.from(new Set(tokensToTry)).filter(t => typeof t === 'string' && t.trim().length > 20 && /^[\x20-\x7E]+$/.test(t))) {
         try {
           let authenticatedRes = await fetch(targetUrl, {
-            headers: { 'Authorization': `Bearer ${token}` }
+            headers: {
+              'Authorization': `Bearer ${token}`,
+              'User-Agent': 'Mozilla/5.0 (compatible; VoxAI-MediaProxy/1.0)',
+            },
+            redirect: 'follow',
           })
           if (!authenticatedRes.ok && (targetUrl.includes('lookaside') || targetUrl.includes('fbsbx'))) {
             const paramUrl = targetUrl.includes('?') 
               ? `${targetUrl}&access_token=${token}` 
               : `${targetUrl}?access_token=${token}`
-            authenticatedRes = await fetch(paramUrl)
+            authenticatedRes = await fetch(paramUrl, {
+              headers: { 'User-Agent': 'Mozilla/5.0 (compatible; VoxAI-MediaProxy/1.0)' },
+              redirect: 'follow',
+            })
           }
           if (authenticatedRes.ok) {
             res = authenticatedRes
