@@ -378,11 +378,11 @@ BEGIN
     (v_org_id, '120253330957160065', 'Gandhinagar ₹999 (2)', 1, 'Gandhinagar', 999, 74, 'https://api.voxaiagents.com/storage/v1/object/public/thyrocare-media/gandhinagar-999.jpg', TRUE),
     (v_org_id, '120251799654660065', 'Gandhinagar ₹999 (3)', 1, 'Gandhinagar', 999, 74, 'https://api.voxaiagents.com/storage/v1/object/public/thyrocare-media/gandhinagar-999.jpg', TRUE),
     (v_org_id, '120251023601030065', 'Mehsana ₹999', 1, 'Mehsana', 999, 74, 'https://api.voxaiagents.com/storage/v1/object/public/thyrocare-media/mehsana-1099.jpg', TRUE),
-    (v_org_id, '120254089784840785', 'Nadiad ₹999', 1, 'Nadiad', 999, 74, 'https://api.voxaiagents.com/storage/v1/object/public/thyrocare-media/nadiad.jpeg', TRUE),
+    (v_org_id, '120254089784840785', 'Nadiad ₹999', 1, 'Nadiad', 999, 74, 'https://api.voxaiagents.com/storage/v1/object/public/thyrocare-media/nadiad-1st.jpeg', TRUE),
     (v_org_id, '120254089724250785', 'Anand ₹999', 1, 'Anand', 999, 74, 'https://api.voxaiagents.com/storage/v1/object/public/thyrocare-media/surat-anand.jpeg', TRUE),
-    (v_org_id, '120252808150060065', 'Rajkot ₹999', 1, 'Rajkot', 999, 74, 'https://api.voxaiagents.com/storage/v1/object/public/thyrocare-media/rajkot.jpeg', TRUE),
+    (v_org_id, '120252808150060065', 'Rajkot ₹999', 1, 'Rajkot', 999, 74, 'https://api.voxaiagents.com/storage/v1/object/public/thyrocare-media/rajkot-1st.jpeg', TRUE),
     (v_org_id, '120252807825540065', 'Vadodara ₹999', 1, 'Vadodara', 999, 74, 'https://api.voxaiagents.com/storage/v1/object/public/thyrocare-media/vadodra-1st.jpeg', TRUE),
-    (v_org_id, '120252808077490065', 'Surat ₹999', 1, 'Surat', 999, 74, 'https://api.voxaiagents.com/storage/v1/object/public/thyrocare-media/surat-anand.jpeg', TRUE),
+    (v_org_id, '120252808077490065', 'Surat ₹999', 1, 'Surat', 999, 74, 'https://api.voxaiagents.com/storage/v1/object/public/thyrocare-media/surat-1st.jpeg', TRUE),
     -- Executive ₹1,599 ad
     (v_org_id, '120253350305660065', 'Executive Full Body — 128 Tests ₹1,599', 3, 'All', 1599, 128, 'https://api.voxaiagents.com/storage/v1/object/public/thyrocare-media/executive-profile-128-tests.jpg', TRUE)
   ON CONFLICT (org_id, ad_id) DO NOTHING;

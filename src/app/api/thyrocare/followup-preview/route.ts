@@ -48,27 +48,48 @@ export async function GET(req: NextRequest) {
     const todayIst = istDay(now)
     const sinceIso = new Date(nowMs - 7 * 86400000).toISOString()
 
-    const [settingsRes, leadsRes, convsRes] = await Promise.all([
+    const [settingsRes, leadsRows, convsRows] = await Promise.all([
       supabaseAdmin
         .from('thyrocare_bot_settings')
         .select('*')
         .eq('org_id', profile.orgId)
         .maybeSingle(),
-      supabaseAdmin
-        .from('leads')
-        .select('phone_number, name, stage, metadata, created_at')
-        .eq('org_id', profile.orgId)
-        .gte('created_at', sinceIso)
-        .limit(2000),
-      supabaseAdmin
-        .from('conversations')
-        .select('phone_number, ai_mode, is_blocked, stage, last_incoming_message_at, updated_at')
-        .eq('org_id', profile.orgId)
-        .limit(5000),
+      (async () => {
+        const all: any[] = []
+        const PAGE = 1000
+        for (let from = 0; from < 20000; from += PAGE) {
+          const { data, error } = await supabaseAdmin
+            .from('leads')
+            .select('phone_number, name, stage, metadata, created_at')
+            .eq('org_id', profile.orgId)
+            .gte('created_at', sinceIso)
+            .order('created_at', { ascending: false })
+            .range(from, from + PAGE - 1)
+          if (error) throw error
+          if (!data || data.length === 0) break
+          all.push(...data)
+          if (data.length < PAGE) break
+        }
+        return all
+      })(),
+      (async () => {
+        const all: any[] = []
+        const PAGE = 1000
+        for (let from = 0; from < 30000; from += PAGE) {
+          const { data, error } = await supabaseAdmin
+            .from('conversations')
+            .select('phone_number, ai_mode, is_blocked, stage, last_incoming_message_at, updated_at')
+            .eq('org_id', profile.orgId)
+            .order('updated_at', { ascending: false })
+            .range(from, from + PAGE - 1)
+          if (error) throw error
+          if (!data || data.length === 0) break
+          all.push(...data)
+          if (data.length < PAGE) break
+        }
+        return all
+      })(),
     ])
-
-    if (leadsRes.error) throw leadsRes.error
-    if (convsRes.error) throw convsRes.error
 
     const defaults = getDefaultBotSettings(profile.orgId)
     const settings = settingsRes.data && !settingsRes.error
@@ -76,9 +97,13 @@ export async function GET(req: NextRequest) {
       : defaults
 
     const convByPhone = new Map<string, any>()
-    for (const c of convsRes.data || []) {
+    for (const c of convsRows) {
       const p = String(c.phone_number || '').replace(/\D/g, '')
-      if (p) convByPhone.set(p, c)
+      if (p) {
+        if (!convByPhone.has(p)) convByPhone.set(p, c)
+        const l10 = p.slice(-10)
+        if (l10.length === 10 && !convByPhone.has(l10)) convByPhone.set(l10, c)
+      }
     }
 
     const counts: Record<string, number> = {
@@ -107,7 +132,7 @@ export async function GET(req: NextRequest) {
 
     const minGapMs = (settings.followup_min_gap_minutes || 0) * 60000
 
-    for (const row of leadsRes.data || []) {
+    for (const row of leadsRows) {
       const phone = String(row.phone_number || '').replace(/\D/g, '')
       if (!phone) continue
       const md = parseMeta(row.metadata)
@@ -133,7 +158,8 @@ export async function GET(req: NextRequest) {
         counts.skipped_unserviceable++
         continue
       }
-      if (settings.followup_skip_human_mode && conv && conv.ai_mode === false) {
+      // Fail-closed: if skipping human mode, require an explicit conversation row with ai_mode === true
+      if (settings.followup_skip_human_mode && (!conv || conv.ai_mode !== true)) {
         counts.skipped_human_mode++
         continue
       }
@@ -192,7 +218,8 @@ export async function GET(req: NextRequest) {
       followup_mode: settings.followup_mode,
       followup_time_ist: settings.followup_time_ist,
       followup_max_per_lead: settings.followup_max_per_lead,
-      totalScanned: (leadsRes.data || []).length,
+      totalScanned: leadsRows.length,
+      conversationsLoaded: convsRows.length,
       counts,
       sampleEligible,
     })
