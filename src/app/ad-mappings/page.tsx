@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import {
   Layers, Plus, Search, RefreshCw, Trash2, Edit3, Upload, AlertTriangle,
   CheckCircle2, ExternalLink, Clock, Send, Eye, EyeOff, Loader2, X,
-  Image as ImageIcon, ShieldAlert, Sparkles, Save, Play
+  Image as ImageIcon, ShieldAlert, Sparkles, Save, Play, Copy
 } from 'lucide-react'
 import Sidebar from '@/components/Sidebar'
 import { useOrg } from '@/contexts/OrgContext'
@@ -84,6 +84,7 @@ export default function ThyrocareAdMappingsPage() {
   const [settings, setSettings] = useState<ThyrocareBotSettings>(getDefaultBotSettings())
   const [search, setSearch] = useState('')
   const [planFilter, setPlanFilter] = useState<'all' | '0' | '1' | '2' | '3'>('all')
+  const [viewMode, setViewMode] = useState<'list' | 'grouped'>('list')
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
 
   // Modal state
@@ -160,6 +161,57 @@ export default function ThyrocareAdMappingsPage() {
     () => mappings.filter(m => m.is_active && m.mismatch_warning).length,
     [mappings]
   )
+
+  const groupedByImage = useMemo(() => {
+    const map = new Map<string, {
+      key: string
+      image_url: string | null
+      plan_id: ThyrocarePlanId
+      city: string | null
+      price_override: number | null
+      test_count_override: number | null
+      label: string
+      rows: MappingRow[]
+    }>()
+    for (const m of filteredMappings) {
+      const key = `${m.image_url || 'NO_IMG'}|${m.plan_id}|${m.city || 'All'}|${m.price_override ?? ''}|${m.test_count_override ?? ''}`
+      const existing = map.get(key)
+      if (existing) existing.rows.push(m)
+      else {
+        map.set(key, {
+          key,
+          image_url: m.image_url,
+          plan_id: m.plan_id,
+          city: m.city,
+          price_override: m.price_override,
+          test_count_override: m.test_count_override,
+          label: m.label,
+          rows: [m],
+        })
+      }
+    }
+    return Array.from(map.values())
+  }, [filteredMappings])
+
+  const existingImageUrls = useMemo(() => {
+    const seen = new Set<string>()
+    for (const k of ['1', '2', '3'] as const) {
+      const u = settings.plan_catalog[k]?.image_url
+      if (u) seen.add(u)
+    }
+    for (const m of mappings) {
+      if (m.image_url) seen.add(m.image_url)
+    }
+    return Array.from(seen).slice(0, 12)
+  }, [mappings, settings.plan_catalog])
+
+  const parsedDraftAdIds = useMemo(() => {
+    const parts = draft.ad_id
+      .split(/[\s,;|\n\r]+/)
+      .map(s => s.trim())
+      .filter(Boolean)
+    return Array.from(new Set(parts))
+  }, [draft.ad_id])
 
   const testResult = useMemo(() => {
     const id = testAdId.replace(/\s+/g, '').trim()
@@ -262,27 +314,62 @@ export default function ThyrocareAdMappingsPage() {
     setModalOpen(true)
   }
 
+  const openReuseImageModal = (sample: {
+    label?: string
+    plan_id: ThyrocarePlanId
+    city: string | null
+    price_override: number | null
+    test_count_override: number | null
+    image_url: string | null
+    welcome_caption?: string | null
+  }) => {
+    setDraft({
+      ad_id: '',
+      label: sample.label || '',
+      plan_id: sample.plan_id,
+      city: sample.city || 'All',
+      price_override: sample.price_override !== null ? String(sample.price_override) : '',
+      test_count_override: sample.test_count_override !== null ? String(sample.test_count_override) : '',
+      image_url: sample.image_url || '',
+      welcome_caption: sample.welcome_caption || '',
+      is_active: true,
+    })
+    setModalOpen(true)
+  }
+
   const handleSaveDraft = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!draft.ad_id.trim()) {
-      showToast('err', 'Ad ID is required')
+    if (parsedDraftAdIds.length === 0) {
+      showToast('err', 'At least one Ad ID is required')
+      return
+    }
+    if (draft.id && parsedDraftAdIds.length > 1) {
+      showToast('err', 'When editing an existing row, enter 1 Ad ID. Use "Add Ad Mapping" or "Reuse Image" for multiple IDs.')
       return
     }
     setSavingDraft(true)
     try {
       const token = await getToken()
       const method = draft.id ? 'PUT' : 'POST'
+      const payload = draft.id
+        ? { ...draft, ad_id: parsedDraftAdIds[0] }
+        : { ...draft, ad_ids: parsedDraftAdIds, ad_id: parsedDraftAdIds[0] }
       const res = await fetch('/api/thyrocare/ad-mappings', {
         method,
         headers: {
           Authorization: `Bearer ${token}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(draft),
+        body: JSON.stringify(payload),
       })
       const json = await res.json()
       if (!res.ok) throw new Error(json.error || 'Failed to save mapping')
-      showToast('ok', draft.id ? 'Ad mapping updated' : 'Ad mapping saved')
+      showToast(
+        'ok',
+        draft.id
+          ? 'Ad mapping updated'
+          : `Saved ${json.count || parsedDraftAdIds.length} Ad ID${(json.count || parsedDraftAdIds.length) === 1 ? '' : 's'} to this image`
+      )
       setModalOpen(false)
       await fetchAll()
     } catch (err: any) {
@@ -598,6 +685,22 @@ export default function ThyrocareAdMappingsPage() {
                   <option value="2">Plan 2 (₹{settings.plan_catalog['2'].price})</option>
                   <option value="3">Plan 3 (₹{settings.plan_catalog['3'].price})</option>
                 </select>
+                <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-0.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('list')}
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors ${viewMode === 'list' ? 'bg-emerald-600 text-white' : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'}`}
+                  >
+                    By Ad ID
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('grouped')}
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors ${viewMode === 'grouped' ? 'bg-emerald-600 text-white' : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'}`}
+                  >
+                    By Image
+                  </button>
+                </div>
               </div>
               <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-3 py-2 flex items-center gap-2">
                 <Play className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
@@ -623,7 +726,66 @@ export default function ThyrocareAdMappingsPage() {
               </div>
             </div>
 
-            {/* Table / Cards */}
+            {/* Table / Grouped by Image Cards */}
+            {viewMode === 'grouped' && !loading && filteredMappings.length > 0 ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {groupedByImage.map(g => {
+                  const planSpec = g.plan_id !== 0 ? settings.plan_catalog[String(g.plan_id) as '1' | '2' | '3'] : null
+                  const displayPrice = g.price_override ?? planSpec?.price
+                  const displayTests = g.test_count_override ?? planSpec?.tests
+                  return (
+                    <div key={g.key} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden flex flex-col">
+                      {g.image_url ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={g.image_url} alt={g.label || 'Creative'} className="w-full h-40 object-cover bg-slate-100 dark:bg-slate-800" />
+                      ) : (
+                        <div className="w-full h-40 bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400">
+                          <ImageIcon className="w-8 h-8" />
+                        </div>
+                      )}
+                      <div className="p-4 flex-1 flex flex-col gap-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold ${planBadgeClass(g.plan_id)}`}>
+                            {g.plan_id === 0 ? '3-Plan Menu' : `Plan ${g.plan_id}`}
+                          </span>
+                          <span className="text-[11px] font-semibold text-slate-500">{g.city || 'All'}</span>
+                        </div>
+                        {displayPrice !== undefined && (
+                          <p className="text-xs font-bold">₹{displayPrice.toLocaleString('en-IN')} • {displayTests} tests</p>
+                        )}
+                        <p className="text-[10px] font-bold uppercase text-slate-400 mt-1">
+                          {g.rows.length} Ad ID{g.rows.length === 1 ? '' : 's'} using this image
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {g.rows.map(r => (
+                            <button
+                              key={r.id}
+                              onClick={() => openEditModal(r)}
+                              title={`Edit ${r.label || r.ad_id}`}
+                              className={`px-2 py-0.5 rounded-md font-mono text-[10px] border transition-colors ${
+                                r.is_active
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100'
+                                  : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500 line-through'
+                              }`}
+                            >
+                              {r.ad_id}
+                            </button>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => openReuseImageModal(g)}
+                          className="mt-auto w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition-colors"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Add More Ad IDs to This Image
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            ) : (
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
               {loading ? (
                 <div className="p-10 flex justify-center">
@@ -701,6 +863,13 @@ export default function ThyrocareAdMappingsPage() {
                             </td>
                             <td className="py-3 px-4 text-right whitespace-nowrap">
                               <button
+                                onClick={() => openReuseImageModal(m)}
+                                className="p-1.5 rounded-lg hover:bg-emerald-100 dark:hover:bg-emerald-950 text-emerald-600 dark:text-emerald-400 mr-1"
+                                title="Add more Ad IDs to this same image"
+                              >
+                                <Copy className="w-4 h-4" />
+                              </button>
+                              <button
                                 onClick={() => openEditModal(m)}
                                 className="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 mr-1"
                                 title="Edit"
@@ -723,6 +892,7 @@ export default function ThyrocareAdMappingsPage() {
                 </div>
               )}
             </div>
+            )}
           </div>
         )}
 
@@ -1198,16 +1368,41 @@ export default function ThyrocareAdMappingsPage() {
               </button>
             </div>
             <div className="p-5 space-y-3.5 max-h-[75vh] overflow-y-auto">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-3">
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Meta Ad ID (source_id) *</label>
-                  <input
-                    required
-                    value={draft.ad_id}
-                    onChange={e => setDraft(prev => ({ ...prev, ad_id: e.target.value }))}
-                    placeholder="e.g. 120253437616170065"
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono"
-                  />
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-[10px] font-bold uppercase text-slate-500">
+                      {draft.id ? 'Meta Ad ID (source_id) *' : 'Meta Ad ID(s) — one or multiple *'}
+                    </label>
+                    {!draft.id && parsedDraftAdIds.length > 0 && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+                        {parsedDraftAdIds.length} Ad ID{parsedDraftAdIds.length === 1 ? '' : 's'} ready
+                      </span>
+                    )}
+                  </div>
+                  {draft.id ? (
+                    <input
+                      required
+                      value={draft.ad_id}
+                      onChange={e => setDraft(prev => ({ ...prev, ad_id: e.target.value }))}
+                      placeholder="e.g. 120253437616170065"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono"
+                    />
+                  ) : (
+                    <>
+                      <textarea
+                        required
+                        rows={3}
+                        value={draft.ad_id}
+                        onChange={e => setDraft(prev => ({ ...prev, ad_id: e.target.value }))}
+                        placeholder={'Paste 1 or multiple Ad IDs (comma, space, or new line separated)\n120253437616170065\n120253437623700065, 120253437580820065'}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono"
+                      />
+                      <p className="text-[10px] text-slate-500 mt-1">
+                        Every Ad ID listed here will map to the <strong>same image, plan, city, and price</strong>.
+                      </p>
+                    </>
+                  )}
                 </div>
                 <div>
                   <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Label / Campaign Name</label>
@@ -1297,6 +1492,29 @@ export default function ThyrocareAdMappingsPage() {
                     <img src={draft.image_url} alt="Preview" className="max-h-40 object-contain" />
                   </div>
                 )}
+                {existingImageUrls.length > 0 && (
+                  <div className="mt-2">
+                    <p className="text-[10px] font-bold uppercase text-slate-400 mb-1">Or pick an existing image</p>
+                    <div className="flex gap-1.5 overflow-x-auto pb-1">
+                      {existingImageUrls.map(url => (
+                        <button
+                          key={url}
+                          type="button"
+                          onClick={() => setDraft(prev => ({ ...prev, image_url: url }))}
+                          className={`w-11 h-11 rounded-lg overflow-hidden border-2 shrink-0 transition-all ${
+                            draft.image_url === url
+                              ? 'border-emerald-500 ring-1 ring-emerald-500'
+                              : 'border-slate-200 dark:border-slate-700 opacity-80 hover:opacity-100'
+                          }`}
+                          title={url}
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={url} alt="Existing creative" className="w-full h-full object-cover" />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -1334,7 +1552,11 @@ export default function ThyrocareAdMappingsPage() {
                 className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold disabled:opacity-60"
               >
                 {savingDraft && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                {draft.id ? 'Update Mapping' : 'Save Mapping'}
+                {draft.id
+                  ? 'Update Mapping'
+                  : parsedDraftAdIds.length > 1
+                  ? `Save ${parsedDraftAdIds.length} Ad IDs`
+                  : 'Save Mapping'}
               </button>
             </div>
           </form>

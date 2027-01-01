@@ -107,6 +107,25 @@ export async function GET(req: NextRequest) {
   }
 }
 
+function parseAdIds(rawIds: unknown, fallbackSingle: unknown): string[] {
+  const parts: string[] = []
+  const push = (v: unknown) => {
+    for (const token of String(v || '').split(/[\s,;|\n\r]+/)) {
+      const cleaned = sanitizeAdId(token)
+      if (cleaned) parts.push(cleaned)
+    }
+  }
+  if (Array.isArray(rawIds)) {
+    for (const item of rawIds) push(item)
+  } else if (rawIds !== undefined && rawIds !== null) {
+    push(rawIds)
+  }
+  if (parts.length === 0 && fallbackSingle !== undefined && fallbackSingle !== null) {
+    push(fallbackSingle)
+  }
+  return Array.from(new Set(parts))
+}
+
 export async function POST(req: NextRequest) {
   try {
     const profile = await getUserProfile(req)
@@ -116,9 +135,15 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json()
-    const ad_id = sanitizeAdId(body.ad_id)
-    if (!ad_id || ad_id.length > 120) {
-      return NextResponse.json({ error: 'Valid Ad ID (source_id) is required.' }, { status: 400 })
+    const adIds = parseAdIds(body.ad_ids, body.ad_id)
+    if (adIds.length === 0) {
+      return NextResponse.json({ error: 'At least one valid Ad ID (source_id) is required.' }, { status: 400 })
+    }
+    if (adIds.length > 100) {
+      return NextResponse.json({ error: 'Maximum 100 Ad IDs per save.' }, { status: 400 })
+    }
+    if (adIds.some(id => id.length > 120)) {
+      return NextResponse.json({ error: 'Each Ad ID must be 120 characters or fewer.' }, { status: 400 })
     }
 
     const plan_id = parsePlanId(body.plan_id ?? 0)
@@ -141,9 +166,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'image_url must be a valid http(s) URL.' }, { status: 400 })
     }
 
-    const payload = {
+    const shared = {
       org_id: profile.orgId,
-      ad_id,
       label: String(body.label || '').trim().slice(0, 160),
       plan_id,
       city: body.city ? String(body.city).trim().slice(0, 80) : null,
@@ -154,22 +178,27 @@ export async function POST(req: NextRequest) {
       is_active: body.is_active === undefined ? true : Boolean(body.is_active),
     }
 
+    const rows = adIds.map(ad_id => ({ ...shared, ad_id }))
+
     const { data, error } = await supabaseAdmin
       .from('thyrocare_ad_mappings')
-      .upsert(payload, { onConflict: 'org_id,ad_id' })
+      .upsert(rows, { onConflict: 'org_id,ad_id' })
       .select()
-      .single()
 
     if (error) throw error
 
-    // Auto-mark matching unmapped ad row as mapped
+    // Auto-mark matching unmapped ad rows as mapped
     await supabaseAdmin
       .from('thyrocare_unmapped_ads')
       .update({ status: 'mapped' })
       .eq('org_id', profile.orgId)
-      .eq('ad_id', ad_id)
+      .in('ad_id', adIds)
 
-    return NextResponse.json({ mapping: data })
+    return NextResponse.json({
+      mapping: (data || [])[0] || null,
+      mappings: data || [],
+      count: (data || []).length,
+    })
   } catch (err: any) {
     console.error('[thyrocare/ad-mappings POST]', err)
     return NextResponse.json({ error: err?.message || String(err) }, { status: 500 })
