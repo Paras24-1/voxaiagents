@@ -39,80 +39,87 @@ export default function CapacitorBridge() {
           console.warn('App backButton listener not available:', e)
         }
 
-        // 3. Configure FCM Push Notifications (New Leads, Messages, Follow-up Reminders)
-        try {
-          const { PushNotifications } = await import('@capacitor/push-notifications')
+        // 3. Configure FCM Push Notifications ONLY when the native APK has Firebase configured.
+        // Calling PushNotifications.register() on older APKs without google-services.json
+        // throws a fatal native exception ("Default FirebaseApp is not initialized") on Android.
+        const pushEnabledForBuild =
+          typeof window !== 'undefined' &&
+          (process.env.NEXT_PUBLIC_ENABLE_NATIVE_PUSH === 'true' ||
+            window.localStorage.getItem('voxai_push_enabled') === '1')
 
-          // Create high-priority Android notification channel
-          await PushNotifications.createChannel({
-            id: 'voxai_alerts',
-            name: 'VOX AI Alerts',
-            description: 'New leads, incoming messages, and follow-up reminders',
-            importance: 5,
-            visibility: 1,
-            sound: 'default',
-            vibration: true,
-          }).catch(() => {})
+        if (pushEnabledForBuild) {
+          try {
+            const { PushNotifications } = await import('@capacitor/push-notifications')
 
-          let lastToken: string | null = null
-          const syncToken = async (token: string) => {
-            try {
-              const { data: { session } } = await supabase.auth.getSession()
-              if (!session?.access_token) return
-              await fetch('/api/push/register', {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  Authorization: `Bearer ${session.access_token}`,
-                },
-                body: JSON.stringify({
-                  token,
-                  platform: Capacitor.getPlatform() || 'android',
-                }),
-              })
-            } catch (err) {
-              console.warn('[push] Failed to sync token:', err)
+            await PushNotifications.createChannel({
+              id: 'voxai_alerts',
+              name: 'VOX AI Alerts',
+              description: 'New leads, incoming messages, and follow-up reminders',
+              importance: 5,
+              visibility: 1,
+              sound: 'default',
+              vibration: true,
+            }).catch(() => {})
+
+            let lastToken: string | null = null
+            const syncToken = async (token: string) => {
+              try {
+                const { data: { session } } = await supabase.auth.getSession()
+                if (!session?.access_token) return
+                await fetch('/api/push/register', {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${session.access_token}`,
+                  },
+                  body: JSON.stringify({
+                    token,
+                    platform: Capacitor.getPlatform() || 'android',
+                  }),
+                })
+              } catch (err) {
+                console.warn('[push] Failed to sync token:', err)
+              }
             }
-          }
 
-          const regHandle = await PushNotifications.addListener('registration', (tok) => {
-            lastToken = tok.value
-            syncToken(tok.value)
-          })
-          cleanupFns.push(() => regHandle.remove())
+            const regHandle = await PushNotifications.addListener('registration', (tok) => {
+              lastToken = tok.value
+              syncToken(tok.value)
+            })
+            cleanupFns.push(() => regHandle.remove())
 
-          const errHandle = await PushNotifications.addListener('registrationError', (err) => {
-            console.warn('[push] Registration error:', err)
-          })
-          cleanupFns.push(() => errHandle.remove())
+            const errHandle = await PushNotifications.addListener('registrationError', (err) => {
+              console.warn('[push] Registration error:', err)
+            })
+            cleanupFns.push(() => errHandle.remove())
 
-          const tapHandle = await PushNotifications.addListener('pushNotificationActionPerformed', (action) => {
-            const targetUrl = action.notification?.data?.url
-            if (targetUrl && typeof targetUrl === 'string') {
-              router.push(targetUrl)
-            }
-          })
-          cleanupFns.push(() => tapHandle.remove())
+            const tapHandle = await PushNotifications.addListener('pushNotificationActionPerformed', (action) => {
+              const targetUrl = action.notification?.data?.url
+              if (targetUrl && typeof targetUrl === 'string') {
+                router.push(targetUrl)
+              }
+            })
+            cleanupFns.push(() => tapHandle.remove())
 
-          // Re-sync token right after user logs in
-          const { data: authSub } = supabase.auth.onAuthStateChange((event) => {
-            if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && lastToken) {
-              syncToken(lastToken)
-            }
-          })
-          cleanupFns.push(() => authSub.subscription.unsubscribe())
+            const { data: authSub } = supabase.auth.onAuthStateChange((event) => {
+              if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && lastToken) {
+                syncToken(lastToken)
+              }
+            })
+            cleanupFns.push(() => authSub.subscription.unsubscribe())
 
-          const perm = await PushNotifications.checkPermissions()
-          if (perm.receive === 'prompt' || perm.receive === 'prompt-with-rationale') {
-            const req = await PushNotifications.requestPermissions()
-            if (req.receive === 'granted') {
+            const perm = await PushNotifications.checkPermissions()
+            if (perm.receive === 'prompt' || perm.receive === 'prompt-with-rationale') {
+              const req = await PushNotifications.requestPermissions()
+              if (req.receive === 'granted') {
+                await PushNotifications.register()
+              }
+            } else if (perm.receive === 'granted') {
               await PushNotifications.register()
             }
-          } else if (perm.receive === 'granted') {
-            await PushNotifications.register()
+          } catch (e) {
+            console.warn('PushNotifications plugin not available:', e)
           }
-        } catch (e) {
-          console.warn('PushNotifications plugin not available:', e)
         }
       } catch (err) {
         console.error('Failed to initialize Capacitor bridge:', err)
