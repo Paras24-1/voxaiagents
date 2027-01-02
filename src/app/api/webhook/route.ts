@@ -3,6 +3,7 @@ import { supabaseAdmin } from '@/lib/supabase'
 import { isOsmoOrg, syncOsmoPhonebooks, invalidateUnifiedCache, cleanPhone } from '@/lib/osmoPhonebooks'
 import { recalcCampaign } from '@/lib/campaigns'
 import { isSnehaBinduOrg, parseAssignmentMode, BRIDAL_TASSEL_ORG_ID } from '@/lib/constants'
+import { sendPushToOrg } from '@/lib/fcm'
 
 // In-memory caching layer to eliminate repeated database queries during webhook traffic bursts
 interface CacheEntry<T> {
@@ -1013,6 +1014,26 @@ export async function POST(req: NextRequest) {
         }
         */
       }
+
+    // Non-blocking Android push notification for incoming messages / new leads
+    if (direction === 'incoming') {
+      const isNewLead = !existing
+      const senderLabel = parsedName || phone_number
+      const preview = String(msgText || 'New message').slice(0, 120)
+      sendPushToOrg(
+        orgId,
+        {
+          title: isNewLead ? `New Lead: ${senderLabel}` : `${senderLabel}`,
+          body: preview,
+          data: {
+            type: isNewLead ? 'new_lead' : 'new_message',
+            conversation_id: String(conversation.id),
+            url: '/chats',
+          },
+        },
+        assignedTo || null
+      ).catch(() => {})
+    }
 
     // For Osmo RO tenant, trigger auto phonebook sync in background
     isOsmoOrg(orgId).then((isOsmo) => {
