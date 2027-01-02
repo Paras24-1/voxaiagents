@@ -146,10 +146,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Each Ad ID must be 120 characters or fewer.' }, { status: 400 })
     }
 
-    const plan_id = parsePlanId(body.plan_id ?? 0)
-    if (plan_id === null) {
+    const raw_plan_id = parsePlanId(body.plan_id ?? 0)
+    if (raw_plan_id === null) {
       return NextResponse.json({ error: 'plan_id must be 0, 1, 2, or 3.' }, { status: 400 })
     }
+
+    const image_url = body.image_url ? String(body.image_url).trim() : null
+    if (image_url && !isValidHttpUrl(image_url)) {
+      return NextResponse.json({ error: 'image_url must be a valid http(s) URL.' }, { status: 400 })
+    }
+
+    // If user uploaded/attached a creative image, never silently leave plan_id = 0 (menu suppresses photo!)
+    const plan_id: ThyrocarePlanId = raw_plan_id === 0 && image_url ? 1 : raw_plan_id
 
     const price_override = parseOptionalInt(body.price_override, 0)
     if (price_override === 'invalid') {
@@ -159,11 +167,6 @@ export async function POST(req: NextRequest) {
     const test_count_override = parseOptionalInt(body.test_count_override, 1)
     if (test_count_override === 'invalid') {
       return NextResponse.json({ error: 'test_count_override must be a valid positive number.' }, { status: 400 })
-    }
-
-    const image_url = body.image_url ? String(body.image_url).trim() : null
-    if (image_url && !isValidHttpUrl(image_url)) {
-      return NextResponse.json({ error: 'image_url must be a valid http(s) URL.' }, { status: 400 })
     }
 
     const shared = {

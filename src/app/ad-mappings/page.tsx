@@ -356,7 +356,7 @@ export default function ThyrocareAdMappingsPage() {
             ad_id: parsedDraftAdIds[0],
             label: draft.label,
             image_url: draft.image_url,
-            plan_id: draft.plan_id,
+            plan_id: draft.plan_id === 0 && draft.image_url.trim() ? 1 : draft.plan_id,
             city: draft.city || 'All',
             price_override: draft.price_override || null,
             test_count_override: draft.test_count_override || null,
