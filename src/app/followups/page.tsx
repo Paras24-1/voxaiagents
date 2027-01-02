@@ -156,6 +156,29 @@ function FollowupsContent() {
   // ----------------------------------------------------------------
 
   // 1. Cancel Followup Reminder
+  const [clearingAll, setClearingAll] = useState(false)
+
+  const handleClearAllFollowups = async () => {
+    if (reminders.length === 0 || clearingAll) return
+    if (!window.confirm(`Are you sure you want to clear ALL ${reminders.length} follow-up reminder(s)? This cannot be undone.`)) return
+
+    setClearingAll(true)
+    try {
+      const res = await fetchWithAuth('/api/followups', { method: 'DELETE' })
+      if (res.ok) {
+        setReminders([])
+      } else {
+        const json = await res.json().catch(() => ({}))
+        alert(json?.error || 'Failed to clear all follow-up reminders')
+      }
+    } catch (err) {
+      console.error('Error clearing all followups:', err)
+      alert('Failed to clear all follow-up reminders')
+    } finally {
+      setClearingAll(false)
+    }
+  }
+
   const handleCancelFollowup = async (reminder: FollowupReminder) => {
     if (!reminder.conversation_id) return
     if (!window.confirm(`Are you sure you want to cancel the followup reminder for ${reminder.conversations.name || reminder.conversations.phone_number}?`)) return
@@ -506,6 +529,17 @@ function FollowupsContent() {
               <Calendar className="w-3.5 h-3.5" />
               Upcoming ({countByStatus('upcoming')})
             </button>
+            {reminders.length > 0 && (
+              <button
+                onClick={handleClearAllFollowups}
+                disabled={clearingAll}
+                className="px-3 py-1.5 rounded-xl text-xs font-semibold border border-red-300 text-red-700 bg-red-50 hover:bg-red-100 dark:bg-red-950/30 dark:text-red-400 dark:border-red-900/60 dark:hover:bg-red-950/50 transition-all flex items-center gap-1.5 disabled:opacity-50"
+                title="Clear all follow-up reminders"
+              >
+                {clearingAll ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                {clearingAll ? 'Clearing...' : 'Clear All'}
+              </button>
+            )}
           </div>
 
           {/* Search bar */}
