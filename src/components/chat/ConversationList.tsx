@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { Conversation, Stage } from '@/types'
 import { useConversations } from '@/hooks'
 import { formatDistanceToNow } from 'date-fns'
-import { Search, Filter, Wifi, Trash2, X, UserPlus, Ban, ChevronDown, CheckCheck, CheckSquare, Square, Send, Clock, ListChecks, Paperclip, AlertTriangle, CheckCircle2, MessageSquare, Check, Bot, User, BookOpen } from 'lucide-react'
+import { Search, Filter, Wifi, Trash2, X, UserPlus, Ban, ChevronDown, CheckCheck, CheckSquare, Square, Send, Clock, ListChecks, Paperclip, AlertTriangle, CheckCircle2, MessageSquare, Check, Bot, User, BookOpen, Tag } from 'lucide-react'
 import { useOrg } from '@/contexts/OrgContext'
 import { supabase, fetchWithAuth } from '@/lib/supabaseClient'
 import { motion } from 'framer-motion'
@@ -176,6 +176,38 @@ export default function ConversationList({ selectedId, onSelect, onDelete }: Pro
   }
 
   const [updatingBulkAi, setUpdatingBulkAi] = useState(false)
+  const [showBulkCategoryModal, setShowBulkCategoryModal] = useState(false)
+  const [assigningBulkCategory, setAssigningBulkCategory] = useState(false)
+
+  const handleBulkAssignCategory = async (category: string) => {
+    const ids = Array.from(selectedConvIds)
+    if (ids.length === 0 || assigningBulkCategory) return
+    setAssigningBulkCategory(true)
+    try {
+      const res = await fetchWithAuth('/api/leads/bulk-category', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversation_ids: ids, category }),
+      })
+      if (res.ok) {
+        setShowBulkCategoryModal(false)
+        setIsMultiSelect(false)
+        setSelectedConvIds(new Set())
+        refetch()
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new Event('update-conversation'))
+        }
+      } else {
+        const json = await res.json().catch(() => ({}))
+        alert(json?.error || 'Failed to assign category')
+      }
+    } catch (err) {
+      console.error('Failed to bulk assign category:', err)
+      alert('Failed to assign category')
+    } finally {
+      setAssigningBulkCategory(false)
+    }
+  }
 
   const handleBulkToggleAI = async (mode: boolean) => {
     const ids = Array.from(selectedConvIds)
@@ -760,7 +792,7 @@ export default function ConversationList({ selectedId, onSelect, onDelete }: Pro
             </button>
           </div>
 
-          <div className="grid grid-cols-4 gap-1.5">
+          <div className="grid grid-cols-5 gap-1.5">
             <button
               type="button"
               onClick={() => handleBulkToggleAI(true)}
@@ -783,6 +815,16 @@ export default function ConversationList({ selectedId, onSelect, onDelete }: Pro
             </button>
             <button
               type="button"
+              onClick={() => setShowBulkCategoryModal(true)}
+              disabled={assigningBulkCategory}
+              title="Assign category to selected chats"
+              className="px-1.5 py-1.5 rounded-xl bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 font-bold text-[11px] border border-purple-500/40 flex items-center justify-center gap-1 transition-all cursor-pointer disabled:opacity-50 whitespace-nowrap"
+            >
+              <Tag className="w-3.5 h-3.5 shrink-0" />
+              <span>Tag</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setShowPhonebookModal(true)}
               title="Add selected chats to a new or existing phonebook"
               className="px-1.5 py-1.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 font-bold text-[11px] border border-sky-500/40 flex items-center justify-center gap-1 transition-all cursor-pointer whitespace-nowrap"
@@ -798,6 +840,64 @@ export default function ConversationList({ selectedId, onSelect, onDelete }: Pro
             >
               <Send className="w-3.5 h-3.5 shrink-0" />
               <span>Send</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Category Assign Modal */}
+      {showBulkCategoryModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4" onClick={() => !assigningBulkCategory && setShowBulkCategoryModal(false)}>
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-sm p-5 shadow-2xl space-y-4" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Tag className="w-4 h-4 text-purple-500" />
+                  Assign Category ({selectedConvIds.size})
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Choose a category for all selected chats
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={assigningBulkCategory}
+                onClick={() => setShowBulkCategoryModal(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              {[
+                { key: 'unfiltered', label: 'Unfiltered' },
+                { key: 'osmo_dealer', label: 'Osmo Dealer' },
+                { key: 'dealer', label: 'Dealer' },
+                { key: 'customer', label: 'Customer' },
+                { key: 'technician', label: 'Technician' },
+                { key: 'dead_lead', label: 'Dead Lead' },
+              ].map((cat) => (
+                <button
+                  key={cat.key}
+                  type="button"
+                  disabled={assigningBulkCategory}
+                  onClick={() => handleBulkAssignCategory(cat.key)}
+                  className="w-full flex items-center justify-between px-3.5 py-2.5 text-xs font-bold rounded-xl bg-slate-50 dark:bg-slate-800/70 hover:bg-purple-500/15 hover:text-purple-600 dark:hover:text-purple-300 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700/70 hover:border-purple-500/40 transition-all cursor-pointer disabled:opacity-50"
+                >
+                  <span>{cat.label}</span>
+                  <span className="text-[10px] font-semibold opacity-70">{assigningBulkCategory ? 'Saving...' : 'Assign'}</span>
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              disabled={assigningBulkCategory}
+              onClick={() => setShowBulkCategoryModal(false)}
+              className="w-full py-2 text-xs font-bold rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
+            >
+              Cancel
             </button>
           </div>
         </div>
